@@ -11,9 +11,11 @@ import {
 } from '@/lib/date';
 import DuoBadgeOverlay from '@/components/DuoBadgeOverlay';
 import ExamCountdownCard from '@/components/ExamCountdownCard';
+import FocusFlagsCard from '@/components/FocusFlagsCard';
 import type {
   Chapter,
   ChapterProgress,
+  ConfidenceCheckin,
   DuoSummary,
   ProctorFreeze,
   ProctorLog,
@@ -32,6 +34,7 @@ interface ProctorHomeProps {
   subjects: Subject[];
   chapters: Chapter[];
   chapterProgress: ChapterProgress[];
+  checkins: ConfidenceCheckin[];
   checkinDoneThisWeek: boolean;
   initialProctorLogs7d: ProctorLog[];
   initialStudentLogs7d: StudentLog[];
@@ -49,6 +52,7 @@ export default function ProctorHome({
   subjects,
   chapters,
   chapterProgress,
+  checkins,
   checkinDoneThisWeek,
   initialProctorLogs7d,
   initialStudentLogs7d,
@@ -529,6 +533,16 @@ export default function ProctorHome({
           </ul>
         )}
       </section>
+
+      {/* Focus areas card */}
+      <FocusFlagsCard
+        role="proctor"
+        today={proctorSummary.today}
+        subjects={subjects}
+        chapters={chapters}
+        chapterProgress={chapterProgress}
+        checkins={checkins}
+      />
 
       {/* (a) Quick log form under 15 seconds */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

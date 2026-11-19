@@ -31,6 +31,7 @@ export default function TopBar({
     { href: '/', label: 'Home' },
     { href: '/subjects', label: 'Subjects' },
     { href: '/checkin', label: 'Check-in' },
+    { href: '/progress', label: 'Progress' },
     { href: '/rewards', label: 'Rewards' },
   ];
 
@@ -181,14 +182,14 @@ export default function TopBar({
         </div>
 
         {/* Navigation bar */}
-        <nav aria-label="Main navigation" className="mt-2 grid grid-cols-4 gap-1.5">
+        <nav aria-label="Main navigation" className="mt-2 grid grid-cols-5 gap-1">
           {navLinks.map((link) => {
             const isActive = pathname === link.href;
             return (
               <Link
                 key={link.href}
                 href={link.href}
-                className={`flex h-11 items-center justify-center rounded-xl border px-2 text-xs font-semibold transition active:scale-95 ${
+                className={`flex h-11 items-center justify-center rounded-xl border px-1 text-[11px] font-semibold transition active:scale-95 ${
                   isActive
                     ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'

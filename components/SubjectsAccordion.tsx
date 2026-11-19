@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { daysBetween, formatShortDate } from '@/lib/date';
+import { daysBetween, formatShortDate, formatExamTime } from '@/lib/date';
 import type {
   Chapter,
   ChapterProgress,
@@ -62,6 +62,13 @@ export default function SubjectsAccordion({
     if (diff === 0) return 'Exam Today';
     if (diff === 1) return '1 day to go';
     return `${diff} days to go`;
+  }
+
+  function getExamDetails(examDate: string | null, examTime: string | null, durationMinutes: number | null): string {
+    if (!examDate) return '';
+    const timeLabel = formatExamTime(examTime);
+    const durationLabel = durationMinutes ? ` · ${durationMinutes} min` : '';
+    return `${timeLabel}${durationLabel}`;
   }
 
   // Student: toggle chapter completion in chapter_progress
@@ -293,7 +300,7 @@ export default function SubjectsAccordion({
                     </div>
                     {subject.exam_date && (
                       <div className="mt-0.5 text-xs text-slate-500">
-                        Exam: {formatShortDate(subject.exam_date)}
+                        Exam: {formatShortDate(subject.exam_date)} · {getExamDetails(subject.exam_date, subject.exam_time, subject.duration_minutes)}
                       </div>
                     )}
                   </div>

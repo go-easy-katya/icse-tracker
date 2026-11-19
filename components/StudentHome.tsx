@@ -11,9 +11,11 @@ import {
 } from '@/lib/date';
 import DuoBadgeOverlay from '@/components/DuoBadgeOverlay';
 import ExamCountdownCard from '@/components/ExamCountdownCard';
+import FocusFlagsCard from '@/components/FocusFlagsCard';
 import type {
   Chapter,
   ChapterProgress,
+  ConfidenceCheckin,
   DuoSummary,
   ProctorLog,
   ProctorPauseDay,
@@ -32,6 +34,7 @@ interface StudentHomeProps {
   subjects: Subject[];
   chapters: Chapter[];
   chapterProgress: ChapterProgress[];
+  checkins: ConfidenceCheckin[];
   checkinDoneThisWeek: boolean;
   initialTodayLogs: StudentLog[];
   initialProctorLogs7d: ProctorLog[];
@@ -49,6 +52,7 @@ export default function StudentHome({
   subjects,
   chapters,
   chapterProgress,
+  checkins,
   checkinDoneThisWeek,
   initialTodayLogs,
   initialProctorLogs7d,
@@ -342,6 +346,16 @@ export default function StudentHome({
           </div>
         </section>
       )}
+
+      {/* Focus areas card */}
+      <FocusFlagsCard
+        role="student"
+        today={studentSummary.today}
+        subjects={subjects}
+        chapters={chapters}
+        chapterProgress={chapterProgress}
+        checkins={checkins}
+      />
 
       {/* (c) Today's progress + treat status */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

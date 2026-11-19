@@ -8,6 +8,7 @@ import ProctorHome from '@/components/ProctorHome';
 import type {
   Chapter,
   ChapterProgress,
+  ConfidenceCheckin,
   DuoSummary,
   NotificationItem,
   ProctorFreeze,
@@ -108,8 +109,8 @@ export default async function HomePage() {
   const sevenDaysAgo = subtractDays(studentSummary.today, 6);
   const currentWeekMonday = mondayOf(studentSummary.today);
 
-  // Load syllabus coverage and this week's check-in status (shared across both home views)
-  const [chaptersRes, progressRes, thisWeekCheckinRes] = await Promise.all([
+  // Load syllabus coverage and confidence check-ins (shared across both home views)
+  const [chaptersRes, progressRes, checkinsRes] = await Promise.all([
     supabase
       .from('chapters')
       .select('*')
@@ -117,13 +118,16 @@ export default async function HomePage() {
     supabase.from('chapter_progress').select('*'),
     supabase
       .from('confidence_checkins')
-      .select('id')
-      .eq('week_start', currentWeekMonday),
+      .select('*')
+      .order('week_start', { ascending: false }),
   ]);
 
   const chapters = (chaptersRes.data ?? []) as Chapter[];
   const chapterProgress = (progressRes.data ?? []) as ChapterProgress[];
-  const checkinDoneThisWeek = (thisWeekCheckinRes.data ?? []).length > 0;
+  const checkins = (checkinsRes.data ?? []) as ConfidenceCheckin[];
+  const checkinDoneThisWeek = checkins.some(
+    (c) => c.week_start === currentWeekMonday
+  );
 
   if (profile.role === 'student') {
     const [
@@ -176,6 +180,7 @@ export default async function HomePage() {
           subjects={subjects}
           chapters={chapters}
           chapterProgress={chapterProgress}
+          checkins={checkins}
           checkinDoneThisWeek={checkinDoneThisWeek}
           initialTodayLogs={(todayLogsRes.data ?? []) as StudentLog[]}
           initialProctorLogs7d={(proctorLogs7dRes.data ?? []) as ProctorLog[]}
@@ -241,6 +246,7 @@ export default async function HomePage() {
         subjects={subjects}
         chapters={chapters}
         chapterProgress={chapterProgress}
+        checkins={checkins}
         checkinDoneThisWeek={checkinDoneThisWeek}
         initialProctorLogs7d={(proctorLogs7dRes.data ?? []) as ProctorLog[]}
         initialStudentLogs7d={(studentLogs7dRes.data ?? []) as StudentLog[]}

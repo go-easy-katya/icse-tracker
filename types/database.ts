@@ -38,6 +38,27 @@ export interface ConfidenceCheckin {
   created_at: string;
 }
 
+export interface StudentTimelineRow {
+  t_day: string;
+  t_status: 'counted' | 'open' | 'frozen' | 'pending' | 'broken' | string;
+  t_streak: number;
+  t_subjects: number;
+  t_minutes: number;
+}
+
+export interface ProctorTimelineRow {
+  t_day: string;
+  t_status: 'counted' | 'paused' | 'frozen' | 'open' | 'broken' | string;
+  t_streak: number;
+  t_minutes: number;
+}
+
+export interface DuoTimelineRow {
+  t_day: string;
+  t_status: 'counted' | 'paused' | 'open' | 'neutral' | 'broken' | string;
+  t_streak: number;
+}
+
 export interface StudentLog {
   id: string;
   log_date: string;
