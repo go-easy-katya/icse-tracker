@@ -85,7 +85,8 @@ export default async function CheckinPage() {
       <TopBar profile={profile} initialNotifications={notifications} />
       <WeeklyCheckinView
         role={profile.role}
-        today={studentSummary.today}
+        userId={user.id}
+        currentWeekMonday={studentSummary.today}
         subjects={subjects}
         initialCheckins={checkins}
       />

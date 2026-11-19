@@ -73,6 +73,8 @@ export default async function RewardsPage() {
         role={profile.role}
         today={studentSummary.today}
         initialRewards={rewards}
+        finalPrize="A PS5!"
+        finalPrizeCondition="Best of 5, greater than or equal to 90 percent, average of all subjects"
       />
     </div>
   );

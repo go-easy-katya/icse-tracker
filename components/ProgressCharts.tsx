@@ -41,6 +41,9 @@ interface ProgressChartsProps {
   chapterProgress?: ChapterProgress[];
   checkins?: ConfidenceCheckin[];
   streakHistory?: StreakDayPoint[];
+  studentTimeline?: any[];
+  proctorTimeline?: any[];
+  duoTimeline?: any[];
 }
 
 export default function ProgressCharts({

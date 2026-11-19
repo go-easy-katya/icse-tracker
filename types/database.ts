@@ -35,6 +35,8 @@ export interface ConfidenceCheckin {
   week_start: string;
   subject_id: string;
   rating: number;
+  created_by: string;
+  note: string | null;
   created_at: string;
 }
 

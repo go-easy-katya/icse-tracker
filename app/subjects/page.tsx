@@ -90,6 +90,7 @@ export default async function SubjectsPage() {
       <TopBar profile={profile} initialNotifications={notifications} />
       <SubjectsAccordion
         role={profile.role}
+         userId={user.id}
         today={studentSummary.today}
         subjects={subjects}
         initialChapters={chapters}
