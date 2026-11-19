@@ -3,11 +3,7 @@
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 
-// app/login/page.tsx
-export const dynamic = 'force-dynamic';
-
 export default function LoginPage() {
-  const supabase = createClient();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -17,6 +13,9 @@ export default function LoginPage() {
     e.preventDefault();
     setErrorMessage(null);
     setLoading(true);
+
+    // Initialize Supabase only when the button is clicked (browser only)
+    const supabase = createClient();
 
     const { error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
