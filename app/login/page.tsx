@@ -1,21 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 
 export default function LoginPage() {
-  const router = useRouter();
   const supabase = createClient();
-
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setErrorMsg(null);
+    setErrorMessage(null);
     setLoading(true);
 
     const { error } = await supabase.auth.signInWithPassword({
@@ -24,27 +21,27 @@ export default function LoginPage() {
     });
 
     if (error) {
-      setErrorMsg(error.message);
+      setErrorMessage(error.message);
       setLoading(false);
       return;
     }
 
-    router.push('/');
-    router.refresh();
+    window.location.href = '/';
   }
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-8">
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <main className="flex min-h-screen items-center justify-center bg-[#060913] px-4 py-12 text-slate-100">
+      <div className="w-full max-w-sm rounded-2xl border border-sky-500/35 bg-[#0c1222] p-6 shadow-[0_0_40px_rgba(2,132,199,0.18)]">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-2xl">
-            🔥
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/40 bg-sky-500/15 px-3 py-1 text-[11px] font-black uppercase tracking-[0.2em] text-sky-300">
+            <span>⚡</span>
+            <span>Midnight Curse</span>
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">
+          <h1 className="mt-3 text-2xl font-black tracking-tight text-white">
             ICSE 2027 Study Streak
           </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Sign in to log your daily study session
+          <p className="mt-1 text-xs text-slate-400">
+            Enter your sorcerer credentials to continue
           </p>
         </div>
 
@@ -52,7 +49,7 @@ export default function LoginPage() {
           <div>
             <label
               htmlFor="email"
-              className="mb-1.5 block text-sm font-medium text-slate-700"
+              className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-300"
             >
               Email
             </label>
@@ -64,14 +61,14 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className="h-12 w-full rounded-xl border border-slate-800 bg-[#080d1a] px-3.5 text-base text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
             />
           </div>
 
           <div>
             <label
               htmlFor="password"
-              className="mb-1.5 block text-sm font-medium text-slate-700"
+              className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-300"
             >
               Password
             </label>
@@ -83,25 +80,25 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-base text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              className="h-12 w-full rounded-xl border border-slate-800 bg-[#080d1a] px-3.5 text-base text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
             />
           </div>
 
-          {errorMsg && (
+          {errorMessage && (
             <div
               role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+              className="rounded-xl border border-red-500/40 bg-red-950/60 px-3.5 py-2.5 text-sm text-red-200"
             >
-              {errorMsg}
+              {errorMessage}
             </div>
           )}
 
           <button
             type="submit"
             disabled={loading}
-            className="h-12 w-full rounded-xl bg-indigo-600 px-4 text-base font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+            className="h-12 w-full rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 px-4 text-sm font-black uppercase tracking-[0.2em] text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.4)] transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {loading ? 'Signing in...' : 'Sign in'}
+            {loading ? 'Entering Domain...' : 'Sign In'}
           </button>
         </form>
       </div>

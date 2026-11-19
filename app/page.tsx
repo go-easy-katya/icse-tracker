@@ -47,7 +47,7 @@ export default async function HomePage() {
   if (profileError || !profileData) {
     return (
       <main className="mx-auto max-w-lg p-6">
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        <div className="rounded-2xl border border-red-500/40 bg-red-950/50 p-4 text-sm text-red-200">
           {profileError?.message ?? 'Could not load user profile.'}
         </div>
       </main>
@@ -82,7 +82,7 @@ export default async function HomePage() {
   if (rpcError) {
     return (
       <main className="mx-auto max-w-lg p-6">
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        <div className="rounded-2xl border border-red-500/40 bg-red-950/50 p-4 text-sm text-red-200">
           {rpcError.message}
         </div>
       </main>
@@ -92,7 +92,7 @@ export default async function HomePage() {
   if (!studentRes.data || !proctorRes.data || !duoRes.data) {
     return (
       <main className="mx-auto max-w-lg p-6">
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        <div className="rounded-2xl border border-red-500/40 bg-red-950/50 p-4 text-sm text-red-200">
           Could not load summaries.
         </div>
       </main>
@@ -171,7 +171,7 @@ export default async function HomePage() {
     );
 
     return (
-      <div className="min-h-screen bg-slate-50">
+      <div className="min-h-screen bg-[#060913] text-slate-100">
         <TopBar profile={profile} initialNotifications={notifications} />
         <StudentHome
           initialStudentSummary={studentSummary}
@@ -237,7 +237,7 @@ export default async function HomePage() {
   ]);
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-[#060913] text-slate-100">
       <TopBar profile={profile} initialNotifications={notifications} />
       <ProctorHome
         initialProctorSummary={proctorSummary}

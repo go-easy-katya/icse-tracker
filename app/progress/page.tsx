@@ -134,7 +134,7 @@ export default async function ProgressPage() {
   const duoTimeline = (duoTimelineRes.data ?? []) as DuoTimelineRow[];
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-[#060913]">
       <TopBar profile={profile} initialNotifications={notifications} />
 
       <div className="mx-auto max-w-lg space-y-4 px-4 py-5 pb-12">

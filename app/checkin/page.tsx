@@ -81,7 +81,7 @@ export default async function CheckinPage() {
   const notifications = (notifRes.data ?? []) as NotificationItem[];
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-[#060913]">
       <TopBar profile={profile} initialNotifications={notifications} />
       <WeeklyCheckinView
         role={profile.role}

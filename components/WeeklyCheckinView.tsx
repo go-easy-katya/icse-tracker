@@ -2,378 +2,340 @@
 
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { formatShortDate, mondayOf } from '@/lib/date';
+import { formatShortDate } from '@/lib/date';
 import type { ConfidenceCheckin, Role, Subject } from '@/types/database';
 
 interface WeeklyCheckinViewProps {
   role: Role;
-  today: string;
+  userId: string;
+  currentWeekMonday?: string;
+  weekStart?: string;
   subjects: Subject[];
   initialCheckins: ConfidenceCheckin[];
 }
 
-const RATING_LABELS: Record<number, string> = {
-  1: '1 · Shaky',
-  2: '2 · Needs work',
-  3: '3 · Okay',
-  4: '4 · Good',
-  5: '5 · Confident',
-};
+const RATING_OPTIONS: { value: number; emoji: string; label: string }[] = [
+  { value: 1, emoji: '😰', label: '1 · Tough' },
+  { value: 2, emoji: '😕', label: '2 · Shaky' },
+  { value: 3, emoji: '😐', label: '3 · Okay' },
+  { value: 4, emoji: '🙂', label: '4 · Good' },
+  { value: 5, emoji: '😎', label: '5 · Ready' },
+];
 
 export default function WeeklyCheckinView({
   role,
-  today,
+  userId,
+  currentWeekMonday,
+  weekStart,
   subjects,
   initialCheckins,
 }: WeeklyCheckinViewProps) {
+  const activeWeekMonday = currentWeekMonday ?? weekStart ?? '';
   const supabase = createClient();
+  const [checkins, setCheckins] = useState<ConfidenceCheckin[]>(initialCheckins);
 
-  const [checkins, setCheckins] =
-    useState<ConfidenceCheckin[]>(initialCheckins);
-  const [ratings, setRatings] = useState<Record<string, number>>({});
-  const [saving, setSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
-  const currentWeekStart = mondayOf(today);
-
-  // Distinct sorted weeks descending
-  const distinctWeeks = Array.from(
-    new Set(checkins.map((c) => c.week_start))
-  ).sort((a, b) => b.localeCompare(a));
-
-  // Rows belonging to current week
   const thisWeekRows = checkins.filter(
-    (c) => c.week_start === currentWeekStart
+    (c) => c.week_start === activeWeekMonday
   );
-  const isDoneThisWeek = thisWeekRows.length > 0;
+  const existingNote =
+    thisWeekRows.find((c) => Boolean(c.note))?.note ?? '';
 
-  // Previous week relative to current week (most recent week strictly before currentWeekStart)
-  const previousWeekStart =
-    distinctWeeks.find((w) => w < currentWeekStart) ?? null;
-  const previousWeekMap = new Map<string, number>(
-    checkins
-      .filter((c) => c.week_start === previousWeekStart)
-      .map((c) => [c.subject_id, c.rating] as const)
+  const [ratings, setRatings] = useState<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    for (const row of thisWeekRows) {
+      map[row.subject_id] = row.rating;
+    }
+    return map;
+  });
+  const [note, setNote] = useState(existingNote);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const subjectMap = new Map<string, Subject>(
+    subjects.map((s) => [s.id, s] as const)
   );
 
-  const thisWeekMap = new Map<string, number>(
-    thisWeekRows.map((c) => [c.subject_id, c.rating] as const)
-  );
-
-  function selectRating(subjectId: string, rating: number) {
-    setErrorMsg(null);
-    setRatings((prev) => ({ ...prev, [subjectId]: rating }));
+  function setSubjectRating(subjectId: string, value: number) {
+    setError(null);
+    setSuccess(null);
+    setRatings((prev) => ({
+      ...prev,
+      [subjectId]: value,
+    }));
   }
 
-  const allRated =
-    subjects.length > 0 && subjects.every((s) => typeof ratings[s.id] === 'number');
-
-  async function handleSaveCheckin(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
+    if (role !== 'student' || saving || !activeWeekMonday) return;
 
-    if (!allRated) {
-      setErrorMsg('Please rate all subjects before saving.');
+    const missing = subjects.filter((s) => !ratings[s.id]);
+    if (missing.length > 0) {
+      setError(`Pick a confidence rating for ${missing[0].name}.`);
       return;
     }
-
-    // Insert all rows in ONE insert call. Never send week_start.
-    const payload = subjects.map((subject) => ({
-      subject_id: subject.id,
-      rating: ratings[subject.id],
-    }));
 
     setSaving(true);
-    const { error } = await supabase
-      .from('confidence_checkins')
-      .insert(payload);
+    setError(null);
+    setSuccess(null);
 
-    if (error) {
-      setErrorMsg(error.message);
+    const trimmedNote = note.trim() ? note.trim() : null;
+
+    const payload = subjects.map((s) => ({
+      week_start: activeWeekMonday,
+      subject_id: s.id,
+      rating: ratings[s.id],
+      note: trimmedNote,
+      created_by: userId,
+    }));
+
+    const { data, error: upsertError } = await supabase
+      .from('confidence_checkins')
+      .upsert(payload, { onConflict: 'week_start,subject_id' })
+      .select('*');
+
+    if (upsertError) {
+      setError(upsertError.message);
       setSaving(false);
       return;
     }
 
-    // Reload check-ins from database
-    const { data: freshData, error: reloadError } = await supabase
-      .from('confidence_checkins')
-      .select('*')
-      .order('week_start', { ascending: false });
-
-    if (reloadError) {
-      setErrorMsg(reloadError.message);
-      setSaving(false);
-      return;
+    if (data) {
+      const updated = data as ConfidenceCheckin[];
+      setCheckins((prev) => {
+        const filtered = prev.filter(
+          (c) => c.week_start !== activeWeekMonday
+        );
+        return [...updated, ...filtered];
+      });
     }
 
-    if (freshData) {
-      setCheckins(freshData as ConfidenceCheckin[]);
-    }
-
-    setSuccessMsg('Check-in saved for this week!');
+    setSuccess('Weekly confidence check-in saved!');
     setSaving(false);
   }
 
-  // PROCTOR VIEW: read-only latest check-in per subject + week it belongs to + previous week for comparison
-  if (role === 'proctor') {
-    const latestWeekStart = distinctWeeks[0] ?? null;
-    const priorWeekStart = distinctWeeks[1] ?? null;
+  // Group past check-ins by week_start descending
+  const weeksMap = checkins.reduce<Record<string, ConfidenceCheckin[]>>(
+    (acc, row) => {
+      if (!acc[row.week_start]) acc[row.week_start] = [];
+      acc[row.week_start].push(row);
+      return acc;
+    },
+    {}
+  );
+  const allWeeks = Object.keys(weeksMap).sort((a, b) => b.localeCompare(a));
 
-    const latestBySubject = new Map<string, ConfidenceCheckin>();
-    const priorBySubject = new Map<string, ConfidenceCheckin>();
-
-    for (const row of checkins) {
-      if (row.week_start === latestWeekStart) {
-        latestBySubject.set(row.subject_id, row);
-      } else if (row.week_start === priorWeekStart) {
-        priorBySubject.set(row.subject_id, row);
-      }
-    }
-
-    return (
-      <div className="mx-auto max-w-lg space-y-4 px-4 py-5 pb-12">
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-lg font-bold text-slate-900">
-              🧭 Weekly Confidence Check-in
-            </h1>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                isDoneThisWeek
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-slate-100 text-slate-700'
-              }`}
-            >
-              {isDoneThisWeek ? 'Done this week' : 'Not submitted yet'}
-            </span>
-          </div>
-
-          {latestWeekStart ? (
-            <p className="mt-1 text-xs text-slate-500">
-              Latest check-in: week of{' '}
-              <strong className="text-slate-700">
-                {formatShortDate(latestWeekStart)}
-              </strong>
-              {priorWeekStart && (
-                <>
-                  {' '}
-                  · Comparing with week of{' '}
-                  <strong className="text-slate-700">
-                    {formatShortDate(priorWeekStart)}
-                  </strong>
-                </>
-              )}
-            </p>
-          ) : (
-            <p className="mt-2 text-sm text-slate-500">
-              No weekly check-ins recorded yet.
-            </p>
-          )}
-        </section>
-
-        {latestWeekStart && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-3 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
-              <span>Subject</span>
-              <span>
-                {priorWeekStart ? 'Previous → Latest' : 'Latest Rating'}
-              </span>
-            </div>
-
-            <ul className="divide-y divide-slate-100">
-              {subjects.map((subject) => {
-                const latest = latestBySubject.get(subject.id);
-                const prior = priorBySubject.get(subject.id);
-
-                return (
-                  <li
-                    key={subject.id}
-                    className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900">
-                        {subject.name}
-                      </div>
-                      {latest && (
-                        <div className="text-xs text-slate-500">
-                          {RATING_LABELS[latest.rating] ?? `${latest.rating}/5`}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      {priorWeekStart && (
-                        <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
-                          {prior ? `${prior.rating}/5` : '—'}
-                        </span>
-                      )}
-                      {priorWeekStart && (
-                        <span className="text-xs text-slate-400">→</span>
-                      )}
-                      <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-800">
-                        {latest ? `${latest.rating}/5` : '—'}
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
-      </div>
-    );
-  }
-
-  // STUDENT VIEW
   return (
     <div className="mx-auto max-w-lg space-y-4 px-4 py-5 pb-12">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-lg font-bold text-slate-900">
-            🧭 Weekly Confidence Check-in
-          </h1>
-          <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
-            Week of {formatShortDate(currentWeekStart)}
+      {/* Header */}
+      <section className="rounded-2xl border border-sky-500/35 bg-gradient-to-b from-blue-950/40 to-[#0c1222] p-5 shadow-lg">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-sky-400">
+              Sorcerer Readiness
+            </div>
+            <h1 className="mt-0.5 text-lg font-black text-white">
+              🧭 Weekly Confidence Check-in
+            </h1>
+            {activeWeekMonday && (
+              <p className="mt-0.5 text-xs text-slate-400">
+                Week of {formatShortDate(activeWeekMonday)}
+              </p>
+            )}
+          </div>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-bold ${
+              thisWeekRows.length > 0
+                ? 'border border-emerald-500/40 bg-emerald-950/60 text-emerald-300'
+                : 'border border-sky-500/40 bg-sky-950/60 text-sky-300'
+            }`}
+          >
+            {thisWeekRows.length > 0 ? 'Done this week' : 'Not yet submitted'}
           </span>
         </div>
-        <p className="mt-1 text-xs text-slate-500">
-          1 = shaky · 5 = confident. Ratings lock in once saved for the week.
-        </p>
       </section>
 
-      {errorMsg && (
-        <div
-          role="alert"
-          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-        >
-          {errorMsg}
-        </div>
+      {/* Student submission form */}
+      {role === 'student' && (
+        <section className="rounded-2xl border border-slate-800 bg-[#0c1222] p-5 shadow-lg">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-3">
+              {subjects.map((subject) => {
+                const selected = ratings[subject.id];
+                return (
+                  <div
+                    key={subject.id}
+                    className="rounded-xl border border-slate-800 bg-[#080d1a] p-3.5"
+                  >
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <span className="text-sm font-bold text-slate-100">
+                        {subject.name}
+                      </span>
+                      {selected && (
+                        <span className="text-xs font-bold text-sky-400">
+                          {
+                            RATING_OPTIONS.find((r) => r.value === selected)
+                              ?.label
+                          }
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {RATING_OPTIONS.map((opt) => {
+                        const isPicked = selected === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() =>
+                              setSubjectRating(subject.id, opt.value)
+                            }
+                            aria-label={`${subject.name}: ${opt.label}`}
+                            className={`flex min-h-[48px] flex-col items-center justify-center rounded-xl border px-1 py-1.5 text-center transition active:scale-95 ${
+                              isPicked
+                                ? 'border-sky-400 bg-gradient-to-b from-blue-600 to-sky-500 text-slate-950 shadow-[0_0_14px_rgba(56,189,248,0.4)]'
+                                : 'border-slate-800 bg-[#0c1222] text-slate-300 hover:border-slate-700'
+                            }`}
+                          >
+                            <span className="text-lg leading-none">
+                              {opt.emoji}
+                            </span>
+                            <span
+                              className={`mt-1 text-[10px] font-black ${
+                                isPicked ? 'text-slate-950' : 'text-slate-400'
+                              }`}
+                            >
+                              {opt.value}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div>
+              <label
+                htmlFor="checkin-note"
+                className="mb-1 block text-xs font-medium text-slate-400"
+              >
+                Weekly reflection / note (optional)
+              </label>
+              <textarea
+                id="checkin-note"
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Anything feeling easier or needing extra revision this week?"
+                className="w-full rounded-xl border border-slate-800 bg-[#080d1a] p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
+              />
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-500/40 bg-red-950/60 px-3.5 py-2.5 text-sm text-red-200"
+              >
+                {error}
+              </div>
+            )}
+
+            {success && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-3.5 py-2.5 text-sm font-medium text-emerald-200"
+              >
+                {success}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="h-12 w-full rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 px-4 text-sm font-black uppercase tracking-[0.2em] text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.4)] transition hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
+            >
+              {saving
+                ? 'Saving...'
+                : thisWeekRows.length > 0
+                ? 'Update Check-in'
+                : 'Save Weekly Check-in'}
+            </button>
+          </form>
+        </section>
       )}
 
-      {successMsg && (
-        <div
-          role="status"
-          className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
-        >
-          {successMsg}
-        </div>
-      )}
+      {/* History (visible to both Student and Proctor) */}
+      <section className="rounded-2xl border border-slate-800 bg-[#0c1222] p-5 shadow-lg">
+        <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-purple-400">
+          Past Check-ins
+        </h2>
 
-      {isDoneThisWeek ? (
-        <section className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
-          <div className="mb-4 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm font-bold text-emerald-800">
-            ✓ Check-in done for this week
-          </div>
-
-          <ul className="divide-y divide-slate-100">
-            {subjects.map((subject) => {
-              const rating = thisWeekMap.get(subject.id);
-              const prevRating = previousWeekMap.get(subject.id);
+        {allWeeks.length === 0 ? (
+          <p className="mt-2.5 text-sm text-slate-400">
+            No confidence check-ins recorded yet.
+          </p>
+        ) : (
+          <div className="mt-3 space-y-4">
+            {allWeeks.map((wkStart) => {
+              const rows = weeksMap[wkStart].sort((a, b) => {
+                const orderA = subjectMap.get(a.subject_id)?.sort_order ?? 99;
+                const orderB = subjectMap.get(b.subject_id)?.sort_order ?? 99;
+                return orderA - orderB;
+              });
+              const weekNote = rows.find((r) => Boolean(r.note))?.note;
 
               return (
-                <li
-                  key={subject.id}
-                  className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                <div
+                  key={wkStart}
+                  className="rounded-xl border border-slate-800 bg-[#080d1a] p-3.5"
                 >
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-900">
-                      {subject.name}
-                    </div>
-                    {prevRating !== undefined && (
-                      <div className="text-xs text-slate-400">
-                        Last week: {prevRating}/5
-                      </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-sky-400">
+                      Week of {formatShortDate(wkStart)}
+                    </span>
+                    {wkStart === activeWeekMonday && (
+                      <span className="rounded-full border border-purple-500/40 bg-purple-950/60 px-2 py-0.5 text-[10px] font-bold text-purple-300">
+                        Current week
+                      </span>
                     )}
                   </div>
 
-                  <span className="shrink-0 rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-800">
-                    {rating !== undefined
-                      ? RATING_LABELS[rating] ?? `${rating}/5`
-                      : '—'}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ) : (
-        <form onSubmit={handleSaveCheckin} className="space-y-3">
-          {subjects.map((subject) => {
-            const selected = ratings[subject.id];
-            const prevRating = previousWeekMap.get(subject.id);
+                  <div className="mt-2.5 grid grid-cols-2 gap-2">
+                    {rows.map((r) => {
+                      const subj = subjectMap.get(r.subject_id);
+                      const opt = RATING_OPTIONS.find(
+                        (o) => o.value === r.rating
+                      );
+                      return (
+                        <div
+                          key={r.subject_id}
+                          className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0c1222] px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="truncate font-semibold text-slate-200">
+                            {subj?.name ?? 'Subject'}
+                          </span>
+                          <span className="ml-2 shrink-0 font-bold text-sky-300">
+                            {opt?.emoji} {r.rating}/5
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
 
-            return (
-              <section
-                key={subject.id}
-                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-              >
-                <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="text-sm font-bold text-slate-900">
-                    {subject.name}
-                  </h2>
-                  {prevRating !== undefined && (
-                    <span className="text-xs font-medium text-slate-500">
-                      Last week: {prevRating}/5
-                    </span>
+                  {weekNote && (
+                    <p className="mt-2.5 border-t border-slate-800 pt-2 text-xs text-slate-400">
+                      &ldquo;{weekNote}&rdquo;
+                    </p>
                   )}
                 </div>
-
-                <div className="mt-2.5 grid grid-cols-5 gap-1.5">
-                  {[1, 2, 3, 4, 5].map((num) => {
-                    const isSelected = selected === num;
-                    return (
-                      <button
-                        key={num}
-                        type="button"
-                        onClick={() => selectRating(subject.id, num)}
-                        className={`flex h-12 flex-col items-center justify-center rounded-xl border text-sm font-bold transition active:scale-95 ${
-                          isSelected
-                            ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        <span>{num}</span>
-                        {num === 1 && (
-                          <span
-                            className={`text-[9px] font-normal ${
-                              isSelected ? 'text-indigo-100' : 'text-slate-400'
-                            }`}
-                          >
-                            shaky
-                          </span>
-                        )}
-                        {num === 5 && (
-                          <span
-                            className={`text-[9px] font-normal ${
-                              isSelected ? 'text-indigo-100' : 'text-slate-400'
-                            }`}
-                          >
-                            confident
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
-
-          <button
-            type="submit"
-            disabled={saving || !allRated}
-            className="h-12 w-full rounded-xl bg-indigo-600 px-4 text-base font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {saving
-              ? 'Saving check-in...'
-              : allRated
-              ? 'Save check-in'
-              : `Rate all ${subjects.length} subjects to save`}
-          </button>
-        </form>
-      )}
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

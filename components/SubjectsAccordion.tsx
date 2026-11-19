@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { daysBetween, formatShortDate, formatExamTime } from '@/lib/date';
+import { daysBetween, formatShortDate } from '@/lib/date';
 import type {
   Chapter,
   ChapterProgress,
@@ -10,16 +10,24 @@ import type {
   Subject,
 } from '@/types/database';
 
+type ChapterRow = Chapter & { name?: string; title?: string };
+
+function getChapterLabel(c: ChapterRow): string {
+  return (c.name ?? c.title ?? '').trim();
+}
+
 interface SubjectsAccordionProps {
   role: Role;
+  userId: string;
   today: string;
   subjects: Subject[];
-  initialChapters: Chapter[];
+  initialChapters: ChapterRow[];
   initialProgress: ChapterProgress[];
 }
 
 export default function SubjectsAccordion({
   role,
+  userId,
   today,
   subjects,
   initialChapters,
@@ -27,368 +35,403 @@ export default function SubjectsAccordion({
 }: SubjectsAccordionProps) {
   const supabase = createClient();
 
-  const [chapters, setChapters] = useState<Chapter[]>(initialChapters);
-  const [coveredIds, setCoveredIds] = useState<Set<string>>(
-    () => new Set(initialProgress.map((p) => p.chapter_id))
+  const [chapters, setChapters] = useState<ChapterRow[]>(initialChapters);
+  const [progress, setProgress] = useState<ChapterProgress[]>(initialProgress);
+  const [openSubjectIds, setOpenSubjectIds] = useState<Record<string, boolean>>(
+    () => (subjects[0] ? { [subjects[0].id]: true } : {})
   );
-  const [expandedId, setExpandedId] = useState<string | null>(
-    subjects[0]?.id ?? null
-  );
+  const [busyChapterId, setBusyChapterId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  // Per-row saving state for student ticks
-  const [savingChapterIds, setSavingChapterIds] = useState<Set<string>>(
-    () => new Set()
-  );
-  const [pageError, setPageError] = useState<string | null>(null);
+  // Proctor add-chapter state per subject
+  const [newTitles, setNewTitles] = useState<Record<string, string>>({});
+  const [addingForSubject, setAddingForSubject] = useState<string | null>(null);
 
-  // Proctor chapter management state
+  // Proctor inline edit state
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
-  const [editName, setEditName] = useState('');
+  const [editingTitle, setEditingTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [newChapterBySubject, setNewChapterBySubject] = useState<
-    Record<string, string>
-  >({});
-  const [managingId, setManagingId] = useState<string | null>(null);
+
+  const progressMap = new Map<string, ChapterProgress>(
+    progress.map((p) => [p.chapter_id, p] as const)
+  );
+
+  const totalChapters = chapters.length;
+  const totalCovered = chapters.filter((c) => progressMap.has(c.id)).length;
+  const overallPercent =
+    totalChapters > 0 ? Math.round((totalCovered / totalChapters) * 100) : 0;
 
   function toggleAccordion(subjectId: string) {
-    setExpandedId((prev) => (prev === subjectId ? null : subjectId));
-    setPageError(null);
+    setOpenSubjectIds((prev) => ({
+      ...prev,
+      [subjectId]: !prev[subjectId],
+    }));
   }
 
-  function getExamCountdownBadge(examDate: string | null): string {
-    if (!examDate) return 'Exam date TBD';
-    const diff = daysBetween(today, examDate);
-    if (diff < 0) return 'Done';
-    if (diff === 0) return 'Exam Today';
-    if (diff === 1) return '1 day to go';
-    return `${diff} days to go`;
-  }
+  async function handleToggleCovered(chapterId: string) {
+    if (role !== 'student' || busyChapterId) return;
+    setBusyChapterId(chapterId);
+    setError(null);
 
-  function getExamDetails(examDate: string | null, examTime: string | null, durationMinutes: number | null): string {
-    if (!examDate) return '';
-    const timeLabel = formatExamTime(examTime);
-    const durationLabel = durationMinutes ? ` · ${durationMinutes} min` : '';
-    return `${timeLabel}${durationLabel}`;
-  }
+    const existing = progressMap.get(chapterId);
 
-  // Student: toggle chapter completion in chapter_progress
-  async function handleStudentToggleChapter(chapterId: string) {
-    if (role !== 'student') return;
-    if (savingChapterIds.has(chapterId)) return;
-
-    setPageError(null);
-    setSavingChapterIds((prev) => new Set(prev).add(chapterId));
-
-    const currentlyCovered = coveredIds.has(chapterId);
-
-    if (currentlyCovered) {
-      const { error } = await supabase
+    if (existing) {
+      const { error: delError } = await supabase
         .from('chapter_progress')
         .delete()
         .eq('chapter_id', chapterId);
 
-      if (error) {
-        setPageError(error.message);
-      } else {
-        setCoveredIds((prev) => {
-          const next = new Set(prev);
-          next.delete(chapterId);
-          return next;
-        });
+      if (delError) {
+        setError(delError.message);
+        setBusyChapterId(null);
+        return;
       }
-    } else {
-      // Student INSERT {chapter_id} only (covered_at is set by DB)
-      const { error } = await supabase
-        .from('chapter_progress')
-        .insert({ chapter_id: chapterId });
 
-      if (error) {
-        setPageError(error.message);
-      } else {
-        setCoveredIds((prev) => new Set(prev).add(chapterId));
+      setProgress((prev) => prev.filter((p) => p.chapter_id !== chapterId));
+    } else {
+      const { data, error: insError } = await supabase
+        .from('chapter_progress')
+        .insert({
+          chapter_id: chapterId,
+          covered_by: userId,
+        })
+        .select('*')
+        .single();
+
+      if (insError) {
+        setError(insError.message);
+        setBusyChapterId(null);
+        return;
+      }
+
+      if (data) {
+        setProgress((prev) => [...prev, data as ChapterProgress]);
       }
     }
 
-    setSavingChapterIds((prev) => {
-      const next = new Set(prev);
-      next.delete(chapterId);
-      return next;
-    });
+    setBusyChapterId(null);
   }
 
-  // Proctor: add a new chapter (sort_order = highest existing + 1)
   async function handleAddChapter(e: React.FormEvent, subjectId: string) {
     e.preventDefault();
-    setPageError(null);
+    if (role !== 'proctor' || addingForSubject) return;
 
-    const trimmed = (newChapterBySubject[subjectId] ?? '').trim();
-    if (!trimmed) {
-      setPageError('Enter a chapter name.');
+    const rawName = (newTitles[subjectId] ?? '').trim();
+    if (!rawName) {
+      setError('Enter a chapter name.');
       return;
     }
 
-    const subjChapters = chapters.filter((c) => c.subject_id === subjectId);
-    const highestOrder = subjChapters.reduce(
-      (max, c) => (c.sort_order > max ? c.sort_order : max),
-      0
-    );
+    setAddingForSubject(subjectId);
+    setError(null);
 
-    setManagingId(`add-${subjectId}`);
-    const { data, error } = await supabase
+    const subjectChapters = chapters.filter((c) => c.subject_id === subjectId);
+    const nextSortOrder =
+      subjectChapters.reduce((max, c) => Math.max(max, c.sort_order), 0) + 1;
+
+    const { data, error: insError } = await supabase
       .from('chapters')
       .insert({
         subject_id: subjectId,
-        name: trimmed,
-        sort_order: highestOrder + 1,
-        verified: false,
+        name: rawName,
+        sort_order: nextSortOrder,
       })
       .select('*')
       .single();
 
-    if (error) {
-      setPageError(error.message);
-      setManagingId(null);
+    if (insError) {
+      setError(insError.message);
+      setAddingForSubject(null);
       return;
     }
 
     if (data) {
-      setChapters((prev) => [...prev, data as Chapter]);
+      setChapters((prev) => [...prev, data as ChapterRow]);
+      setNewTitles((prev) => ({ ...prev, [subjectId]: '' }));
     }
-    setNewChapterBySubject((prev) => ({ ...prev, [subjectId]: '' }));
-    setManagingId(null);
+
+    setAddingForSubject(null);
   }
 
-  // Proctor: save renamed chapter
+  function startEditing(chapter: ChapterRow) {
+    setEditingChapterId(chapter.id);
+    setEditingTitle(getChapterLabel(chapter));
+    setConfirmDeleteId(null);
+    setError(null);
+  }
+
   async function handleSaveRename(chapterId: string) {
-    setPageError(null);
-    const trimmed = editName.trim();
+    const trimmed = (editingTitle ?? '').trim();
     if (!trimmed) {
-      setPageError('Chapter name cannot be empty.');
+      setError('Chapter name cannot be empty.');
       return;
     }
 
-    setManagingId(chapterId);
-    const { error } = await supabase
+    setBusyChapterId(chapterId);
+    setError(null);
+
+    const { error: updError } = await supabase
       .from('chapters')
       .update({ name: trimmed })
       .eq('id', chapterId);
 
-    if (error) {
-      setPageError(error.message);
-      setManagingId(null);
-      return;
-    }
-
-    setChapters((prev) =>
-      prev.map((c) => (c.id === chapterId ? { ...c, name: trimmed } : c))
-    );
-    setEditingChapterId(null);
-    setEditName('');
-    setManagingId(null);
-  }
-
-  // Proctor: toggle verified status
-  async function handleToggleVerified(chapter: Chapter) {
-    setPageError(null);
-    setManagingId(chapter.id);
-
-    const nextVerified = !chapter.verified;
-    const { error } = await supabase
-      .from('chapters')
-      .update({ verified: nextVerified })
-      .eq('id', chapter.id);
-
-    if (error) {
-      setPageError(error.message);
-      setManagingId(null);
+    if (updError) {
+      setError(updError.message);
+      setBusyChapterId(null);
       return;
     }
 
     setChapters((prev) =>
       prev.map((c) =>
-        c.id === chapter.id ? { ...c, verified: nextVerified } : c
+        c.id === chapterId ? { ...c, name: trimmed, title: trimmed } : c
       )
     );
-    setManagingId(null);
+    setEditingChapterId(null);
+    setBusyChapterId(null);
   }
 
-  // Proctor: delete a chapter after confirmation
-  async function handleDeleteChapter(chapterId: string) {
-    setPageError(null);
-    setManagingId(chapterId);
+  async function handleMoveChapter(
+    subjectId: string,
+    chapterId: string,
+    direction: 'up' | 'down'
+  ) {
+    if (busyChapterId) return;
+    const list = chapters
+      .filter((c) => c.subject_id === subjectId)
+      .sort((a, b) => a.sort_order - b.sort_order);
 
-    const { error } = await supabase
+    const idx = list.findIndex((c) => c.id === chapterId);
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return;
+
+    const current = list[idx];
+    const neighbor = list[targetIdx];
+
+    setBusyChapterId(chapterId);
+    setError(null);
+
+    const [resA, resB] = await Promise.all([
+      supabase
+        .from('chapters')
+        .update({ sort_order: neighbor.sort_order })
+        .eq('id', current.id),
+      supabase
+        .from('chapters')
+        .update({ sort_order: current.sort_order })
+        .eq('id', neighbor.id),
+    ]);
+
+    if (resA.error || resB.error) {
+      setError(resA.error?.message ?? resB.error?.message ?? 'Reorder failed.');
+      setBusyChapterId(null);
+      return;
+    }
+
+    setChapters((prev) =>
+      prev.map((c) => {
+        if (c.id === current.id) return { ...c, sort_order: neighbor.sort_order };
+        if (c.id === neighbor.id) return { ...c, sort_order: current.sort_order };
+        return c;
+      })
+    );
+    setBusyChapterId(null);
+  }
+
+  async function handleDeleteChapter(chapterId: string) {
+    if (busyChapterId) return;
+    setBusyChapterId(chapterId);
+    setError(null);
+
+    const { error: delError } = await supabase
       .from('chapters')
       .delete()
       .eq('id', chapterId);
 
-    if (error) {
-      setPageError(error.message);
-      setManagingId(null);
+    if (delError) {
+      setError(delError.message);
+      setBusyChapterId(null);
       return;
     }
 
     setChapters((prev) => prev.filter((c) => c.id !== chapterId));
-    setCoveredIds((prev) => {
-      const next = new Set(prev);
-      next.delete(chapterId);
-      return next;
-    });
+    setProgress((prev) => prev.filter((p) => p.chapter_id !== chapterId));
     setConfirmDeleteId(null);
-    setManagingId(null);
+    setBusyChapterId(null);
   }
 
   return (
     <div className="mx-auto max-w-lg space-y-4 px-4 py-5 pb-12">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h1 className="text-lg font-bold text-slate-900">
-          📚 Subjects & Syllabus
-        </h1>
-        <p className="mt-1 text-xs text-slate-500">
-          {role === 'student'
-            ? 'Tap a subject to open its chapters and tick off what you have covered.'
-            : 'Review chapter progress, verify draft syllabus chapters, or add and edit chapters.'}
-        </p>
-      </div>
+      {/* Overall syllabus coverage header */}
+      <section className="rounded-2xl border border-sky-500/35 bg-gradient-to-b from-blue-950/40 to-[#0c1222] p-5 shadow-lg">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-sky-400">
+              Domain Mastery
+            </div>
+            <h1 className="mt-0.5 text-lg font-black text-white">
+              📚 Syllabus Coverage
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-400">
+              {role === 'student'
+                ? 'Tap a chapter to mark it covered or uncovered.'
+                : 'Add, rename, reorder, or remove chapters per subject.'}
+            </p>
+          </div>
+          <div className="text-right">
+            <div className="text-3xl font-black text-sky-400 drop-shadow-[0_0_10px_rgba(56,189,248,0.45)]">
+              {totalChapters > 0 ? `${overallPercent}%` : '—'}
+            </div>
+            <div className="text-xs text-slate-400">
+              {totalCovered} / {totalChapters} chapters
+            </div>
+          </div>
+        </div>
 
-      {pageError && (
+        {totalChapters > 0 && (
+          <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-blue-600 to-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.5)] transition-all"
+              style={{ width: `${overallPercent}%` }}
+            />
+          </div>
+        )}
+      </section>
+
+      {error && (
         <div
           role="alert"
-          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          className="rounded-xl border border-red-500/40 bg-red-950/60 px-4 py-3 text-sm text-red-200"
         >
-          {pageError}
+          {error}
         </div>
       )}
 
+      {/* Subject accordions */}
       <div className="space-y-3">
         {subjects.map((subject) => {
-          const isOpen = expandedId === subject.id;
-          const subjChapters = chapters
+          const subjectChapters = chapters
             .filter((c) => c.subject_id === subject.id)
             .sort((a, b) => a.sort_order - b.sort_order);
 
-          const total = subjChapters.length;
-          const covered = subjChapters.filter((c) =>
-            coveredIds.has(c.id)
+          const total = subjectChapters.length;
+          const covered = subjectChapters.filter((c) =>
+            progressMap.has(c.id)
           ).length;
           const pct = total > 0 ? Math.round((covered / total) * 100) : null;
-          const countdownLabel = getExamCountdownBadge(subject.exam_date);
+          const isOpen = Boolean(openSubjectIds[subject.id]);
+
+          const daysLeft = subject.exam_date
+            ? daysBetween(today, subject.exam_date)
+            : null;
 
           return (
             <section
               key={subject.id}
-              className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+              className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0c1222] shadow-lg"
             >
-              {/* Accordion Header */}
               <button
                 type="button"
                 onClick={() => toggleAccordion(subject.id)}
                 aria-expanded={isOpen}
-                className="flex min-h-[64px] w-full flex-col gap-2 p-4 text-left transition hover:bg-slate-50/70"
+                className="flex w-full items-center justify-between gap-3 p-4 text-left transition hover:bg-slate-800/40"
               >
-                <div className="flex w-full items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-base font-bold text-slate-900">
-                        {subject.name}
-                      </span>
-                      {subject.paper && (
-                        <span className="text-xs text-slate-500">
-                          ({subject.paper})
-                        </span>
-                      )}
-                    </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-base font-extrabold text-slate-100">
+                      {subject.name}
+                    </span>
                     {subject.exam_date && (
-                      <div className="mt-0.5 text-xs text-slate-500">
-                        Exam: {formatShortDate(subject.exam_date)} · {getExamDetails(subject.exam_date, subject.exam_time, subject.duration_minutes)}
-                      </div>
+                      <span className="rounded-full border border-sky-500/30 bg-sky-950/60 px-2.5 py-0.5 text-[11px] font-bold text-sky-300">
+                        {formatShortDate(subject.exam_date)}
+                        {daysLeft !== null && daysLeft >= 0
+                          ? ` · ${daysLeft}d`
+                          : ''}
+                      </span>
                     )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                      {countdownLabel}
-                    </span>
-                    <span className="text-sm font-bold text-slate-400">
-                      {isOpen ? '▲' : '▼'}
-                    </span>
-                  </div>
+                  {pct === null ? (
+                    <p className="mt-1 text-xs text-slate-500">
+                      No chapters yet
+                    </p>
+                  ) : (
+                    <div className="mt-2 flex items-center gap-2.5">
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-blue-600 to-sky-400 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="shrink-0 text-xs font-bold text-sky-300">
+                        {covered} of {total} ({pct}%)
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                {/* Coverage % Bar */}
-                {pct === null ? (
-                  <div className="text-xs text-slate-400">no chapters yet</div>
-                ) : (
-                  <div className="w-full">
-                    <div className="mb-1 flex items-center justify-between text-xs">
-                      <span className="text-slate-500">
-                        {covered} of {total} chapters
-                      </span>
-                      <span className="font-bold text-indigo-600">{pct}%</span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-indigo-600 transition-all"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
+                <span
+                  aria-hidden="true"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-[#080d1a] text-sm font-bold text-sky-400"
+                >
+                  {isOpen ? '▲' : '▼'}
+                </span>
               </button>
 
-              {/* Accordion Body */}
               {isOpen && (
-                <div className="border-t border-slate-100 bg-slate-50/50 p-4">
-                  {subjChapters.length === 0 ? (
-                    <p className="text-sm text-slate-500">no chapters yet</p>
+                <div className="border-t border-slate-800 bg-[#080d1a]/80 p-4">
+                  {subjectChapters.length === 0 ? (
+                    <p className="text-sm text-slate-400">
+                      No chapters added for {subject.name} yet.
+                    </p>
                   ) : (
                     <ul className="space-y-2">
-                      {subjChapters.map((chapter) => {
-                        const isCovered = coveredIds.has(chapter.id);
-                        const isSavingRow = savingChapterIds.has(chapter.id);
+                      {subjectChapters.map((chapter, index) => {
+                        const label = getChapterLabel(chapter);
+                        const prog = progressMap.get(chapter.id);
+                        const isCovered = Boolean(prog);
+                        const isBusy = busyChapterId === chapter.id;
                         const isEditing = editingChapterId === chapter.id;
-                        const isConfirmingDelete =
-                          confirmDeleteId === chapter.id;
-                        const isRowBusy = managingId === chapter.id;
+                        const isConfirmingDel = confirmDeleteId === chapter.id;
 
                         if (role === 'student') {
                           return (
                             <li key={chapter.id}>
                               <button
                                 type="button"
-                                disabled={isSavingRow}
-                                onClick={() =>
-                                  handleStudentToggleChapter(chapter.id)
-                                }
-                                className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition active:scale-[0.99] ${
+                                disabled={isBusy}
+                                onClick={() => handleToggleCovered(chapter.id)}
+                                className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition active:scale-[0.99] disabled:opacity-50 ${
                                   isCovered
-                                    ? 'border-emerald-200 bg-emerald-50/70'
-                                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                                    ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-100'
+                                    : 'border-slate-800 bg-[#0c1222] text-slate-200 hover:border-sky-500/40'
                                 }`}
                               >
                                 <div className="flex min-w-0 items-center gap-3">
                                   <span
-                                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border text-xs font-bold ${
+                                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border text-xs font-black ${
                                       isCovered
-                                        ? 'border-emerald-600 bg-emerald-600 text-white'
-                                        : 'border-slate-300 bg-white text-transparent'
+                                        ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                                        : 'border-slate-600 bg-[#080d1a] text-transparent'
                                     }`}
                                   >
                                     ✓
                                   </span>
                                   <span
-                                    className={`text-sm font-medium ${
+                                    className={`text-sm font-semibold ${
                                       isCovered
-                                        ? 'text-slate-600 line-through'
-                                        : 'text-slate-900'
+                                        ? 'text-emerald-200 line-through decoration-emerald-400/60'
+                                        : 'text-slate-100'
                                     }`}
                                   >
-                                    {chapter.name}
+                                    {label}
                                   </span>
                                 </div>
-                                {isSavingRow && (
-                                  <span className="shrink-0 text-xs font-semibold text-indigo-600">
-                                    Saving...
+
+                                {isCovered && prog && (
+                                  <span className="shrink-0 text-[11px] font-semibold text-emerald-300">
+                                    {formatShortDate(
+                                      prog.covered_at.slice(0, 10)
+                                    )}
                                   </span>
                                 )}
                               </button>
@@ -396,145 +439,134 @@ export default function SubjectsAccordion({
                           );
                         }
 
-                        // PROCTOR VIEW: read-only tick + draft badge + rename/verify/delete
+                        // Proctor view
                         return (
                           <li
                             key={chapter.id}
-                            className="rounded-xl border border-slate-200 bg-white p-3"
+                            className="rounded-xl border border-slate-800 bg-[#0c1222] p-3"
                           >
                             {isEditing ? (
-                              <div className="space-y-2">
+                              <div className="flex flex-col gap-2 sm:flex-row">
                                 <input
                                   type="text"
-                                  value={editName}
-                                  onChange={(e) => setEditName(e.target.value)}
-                                  aria-label="Chapter name"
-                                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                                  value={editingTitle}
+                                  onChange={(e) =>
+                                    setEditingTitle(e.target.value)
+                                  }
+                                  className="h-11 flex-1 rounded-xl border border-sky-400 bg-[#080d1a] px-3 text-sm text-slate-100 focus:outline-none"
                                 />
                                 <div className="flex gap-2">
                                   <button
                                     type="button"
-                                    disabled={isRowBusy}
+                                    disabled={isBusy}
                                     onClick={() => handleSaveRename(chapter.id)}
-                                    className="h-10 flex-1 rounded-xl bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                                    className="h-11 flex-1 rounded-xl bg-sky-500 px-3 text-xs font-black uppercase text-slate-950 hover:bg-sky-400 disabled:opacity-50"
                                   >
-                                    {isRowBusy ? 'Saving...' : 'Save name'}
+                                    Save
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={isRowBusy}
-                                    onClick={() => {
-                                      setEditingChapterId(null);
-                                      setEditName('');
-                                    }}
-                                    className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                    onClick={() => setEditingChapterId(null)}
+                                    className="h-11 rounded-xl border border-slate-700 bg-[#080d1a] px-3 text-xs font-semibold text-slate-300"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : isConfirmingDel ? (
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-red-300">
+                                  Delete &ldquo;{label}&rdquo;?
+                                </span>
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      handleDeleteChapter(chapter.id)
+                                    }
+                                    className="h-10 rounded-xl bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-500 disabled:opacity-50"
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="h-10 rounded-xl border border-slate-700 bg-[#080d1a] px-3 text-xs font-semibold text-slate-300"
                                   >
                                     Cancel
                                   </button>
                                 </div>
                               </div>
                             ) : (
-                              <>
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="flex min-w-0 items-start gap-2.5">
-                                    <span
-                                      aria-label={
-                                        isCovered ? 'Covered' : 'Not covered'
-                                      }
-                                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[11px] font-bold ${
-                                        isCovered
-                                          ? 'border-emerald-600 bg-emerald-600 text-white'
-                                          : 'border-slate-300 bg-slate-50 text-transparent'
-                                      }`}
-                                    >
-                                      ✓
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-semibold text-slate-100">
+                                      {label}
                                     </span>
-                                    <div className="min-w-0">
-                                      <span className="text-sm font-medium text-slate-900">
-                                        {chapter.name}
+                                    {isCovered && (
+                                      <span className="rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                                        Covered
                                       </span>
-                                      {!chapter.verified && (
-                                        <span className="ml-2 inline-block rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800">
-                                          draft
-                                        </span>
-                                      )}
-                                    </div>
+                                    )}
                                   </div>
                                 </div>
 
-                                {isConfirmingDelete ? (
-                                  <div className="mt-2.5 rounded-xl border border-red-200 bg-red-50 p-2.5">
-                                    <p className="text-xs font-semibold text-red-800">
-                                      Delete this chapter? This also removes its
-                                      progress tick.
-                                    </p>
-                                    <div className="mt-2 flex gap-2">
-                                      <button
-                                        type="button"
-                                        disabled={isRowBusy}
-                                        onClick={() =>
-                                          handleDeleteChapter(chapter.id)
-                                        }
-                                        className="h-10 flex-1 rounded-xl bg-red-600 px-3 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                                      >
-                                        {isRowBusy
-                                          ? 'Deleting...'
-                                          : 'Confirm delete'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={isRowBusy}
-                                        onClick={() => setConfirmDeleteId(null)}
-                                        className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                                      >
-                                        Cancel
-                                      </button>
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={isRowBusy}
-                                      onClick={() => {
-                                        setEditingChapterId(chapter.id);
-                                        setEditName(chapter.name);
-                                        setConfirmDeleteId(null);
-                                      }}
-                                      className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                                    >
-                                      Rename
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isRowBusy}
-                                      onClick={() =>
-                                        handleToggleVerified(chapter)
-                                      }
-                                      className={`h-10 rounded-xl border px-3 text-xs font-semibold disabled:opacity-50 ${
-                                        chapter.verified
-                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                          : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
-                                      }`}
-                                    >
-                                      {chapter.verified
-                                        ? 'Verified ✓'
-                                        : 'Mark verified'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isRowBusy}
-                                      onClick={() => {
-                                        setConfirmDeleteId(chapter.id);
-                                        setEditingChapterId(null);
-                                      }}
-                                      className="h-10 rounded-xl border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
-                                    >
-                                      Delete
-                                    </button>
-                                  </div>
-                                )}
-                              </>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || index === 0}
+                                    onClick={() =>
+                                      handleMoveChapter(
+                                        subject.id,
+                                        chapter.id,
+                                        'up'
+                                      )
+                                    }
+                                    aria-label="Move chapter up"
+                                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700 bg-[#080d1a] text-xs font-bold text-slate-300 hover:border-sky-400/50 disabled:opacity-30"
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      isBusy ||
+                                      index === subjectChapters.length - 1
+                                    }
+                                    onClick={() =>
+                                      handleMoveChapter(
+                                        subject.id,
+                                        chapter.id,
+                                        'down'
+                                      )
+                                    }
+                                    aria-label="Move chapter down"
+                                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700 bg-[#080d1a] text-xs font-bold text-slate-300 hover:border-sky-400/50 disabled:opacity-30"
+                                  >
+                                    ↓
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => startEditing(chapter)}
+                                    className="h-10 rounded-xl border border-slate-700 bg-[#080d1a] px-2.5 text-xs font-semibold text-sky-400 hover:border-sky-400/50"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      setConfirmDeleteId(chapter.id)
+                                    }
+                                    className="h-10 rounded-xl border border-red-500/40 bg-red-950/40 px-2.5 text-xs font-semibold text-red-300 hover:bg-red-900/50"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
                             )}
                           </li>
                         );
@@ -542,33 +574,30 @@ export default function SubjectsAccordion({
                     </ul>
                   )}
 
-                  {/* Proctor: Add chapter form */}
+                  {/* Proctor Add Chapter Form */}
                   {role === 'proctor' && (
                     <form
                       onSubmit={(e) => handleAddChapter(e, subject.id)}
-                      className="mt-3 flex gap-2 border-t border-slate-200 pt-3"
+                      className="mt-3 flex gap-2 border-t border-slate-800 pt-3"
                     >
                       <input
                         type="text"
-                        value={newChapterBySubject[subject.id] ?? ''}
+                        value={newTitles[subject.id] ?? ''}
                         onChange={(e) =>
-                          setNewChapterBySubject((prev) => ({
+                          setNewTitles((prev) => ({
                             ...prev,
                             [subject.id]: e.target.value,
                           }))
                         }
-                        placeholder="New chapter name"
-                        aria-label={`Add chapter to ${subject.name}`}
-                        className="h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        placeholder={`Add chapter to ${subject.name}...`}
+                        className="h-11 min-w-0 flex-1 rounded-xl border border-slate-800 bg-[#0c1222] px-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
                       />
                       <button
                         type="submit"
-                        disabled={managingId === `add-${subject.id}`}
-                        className="h-11 shrink-0 rounded-xl bg-indigo-600 px-3.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+                        disabled={addingForSubject === subject.id}
+                        className="h-11 shrink-0 rounded-xl bg-sky-500 px-4 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-sky-400 disabled:opacity-50"
                       >
-                        {managingId === `add-${subject.id}`
-                          ? 'Adding...'
-                          : '+ Add'}
+                        {addingForSubject === subject.id ? 'Adding...' : 'Add'}
                       </button>
                     </form>
                   )}

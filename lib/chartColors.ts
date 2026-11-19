@@ -1,35 +1,34 @@
 /**
- * Centralized chart colour palette.
- * Swap these values when applying the dark anime theme later.
+ * Centralized chart colour palette — Midnight Curse (JJK-inspired dark theme).
  */
 export const chartColors = {
   // Axes, grid lines, and tooltip chrome
-  axisText: '#64748b', // slate-500
-  gridLine: '#e2e8f0', // slate-200
-  tooltipBg: '#ffffff',
-  tooltipBorder: '#cbd5e1', // slate-300
-  tooltipText: '#0f172a', // slate-900
+  axisText: '#94a3b8', // slate-400
+  gridLine: '#1e293b', // slate-800
+  tooltipBg: '#0c1222', // obsidian card
+  tooltipBorder: '#334155', // slate-700
+  tooltipText: '#f8fafc', // slate-50
 
   // Bar charts
-  minutesBar: '#4f46e5', // indigo-600
-  subjectsBar: '#0d9488', // teal-600
-  coverageBar: '#4f46e5', // indigo-600
-  coverageTrack: '#f1f5f9', // slate-100
+  minutesBar: '#38bdf8', // Cursed Cyan (sky-400)
+  subjectsBar: '#2563eb', // Electric Blue (blue-600)
+  coverageBar: '#38bdf8', // Cursed Cyan
+  coverageTrack: '#1e293b', // slate-800
 
   // Reference lines (Subjects per day)
-  streakRefLine: '#16a34a', // green-600 (2 subjects = counts for streak)
-  treatRefLine: '#d97706', // amber-600 (3 subjects = treat)
+  streakRefLine: '#34d399', // Reverse Cursed Technique Emerald (2 subjects = streak)
+  treatRefLine: '#ef4444', // Sukuna Crimson / Black Flash (3 subjects = treat)
 
   // Line charts
-  studentStreakLine: '#4f46e5', // indigo-600
-  duoStreakLine: '#ec4899', // pink-500
-  confidenceLine: '#7c3aed', // violet-600
+  studentStreakLine: '#38bdf8', // Cursed Cyan
+  duoStreakLine: '#a855f7', // Hollow Purple (Binding Vow)
+  confidenceLine: '#a855f7', // Hollow Purple
 
   // Special status dots on streak history
   frozenDotFill: '#38bdf8', // sky-400
-  frozenDotStroke: '#0369a1', // sky-700
-  pendingDotFill: '#fbbf24', // amber-400
-  pendingDotStroke: '#b45309', // amber-700
-  brokenDotFill: '#f87171', // red-400
-  brokenDotStroke: '#b91c1c', // red-700
+  frozenDotStroke: '#bae6fd', // sky-200
+  pendingDotFill: '#fbbf24', // amber-400 (Curtain / Barrier)
+  pendingDotStroke: '#fef08a', // yellow-200
+  brokenDotFill: '#ef4444', // Sukuna Crimson
+  brokenDotStroke: '#fecaca', // red-200
 } as const;

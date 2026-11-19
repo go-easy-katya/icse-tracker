@@ -1,4 +1,7 @@
-import { daysBetween, formatExamTime, formatShortDate } from '@/lib/date';
+'use client';
+
+import { useState } from 'react';
+import { daysBetween, formatShortDate } from '@/lib/date';
 import type { Subject } from '@/types/database';
 
 interface ExamCountdownCardProps {
@@ -6,124 +9,103 @@ interface ExamCountdownCardProps {
   today: string;
 }
 
+function formatDuration(minutes: number | null): string {
+  if (!minutes || minutes <= 0) return '';
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (hrs > 0 && mins > 0) return `${hrs} hr ${mins}m`;
+  if (hrs > 0) return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
+  return `${mins} min`;
+}
+
 export default function ExamCountdownCard({
   subjects,
   today,
 }: ExamCountdownCardProps) {
-  // Sort by exam_date ascending (nulls last), then sort_order
-  const sortedSubjects = [...subjects].sort((a, b) => {
-    if (a.exam_date && b.exam_date) {
-      const cmp = a.exam_date.localeCompare(b.exam_date);
-      if (cmp !== 0) return cmp;
-    } else if (a.exam_date) {
-      return -1;
-    } else if (b.exam_date) {
-      return 1;
-    }
-    return a.sort_order - b.sort_order;
-  });
+  const [showAll, setShowAll] = useState(false);
 
-  // Identify the next upcoming exam (first exam with diff >= 0)
-  const nextUpcomingId =
-    sortedSubjects.find(
-      (s) => s.exam_date !== null && daysBetween(today, s.exam_date) >= 0
-    )?.id ?? null;
+  const upcoming = subjects
+    .filter((s) => Boolean(s.exam_date))
+    .map((s) => ({
+      subject: s,
+      daysLeft: daysBetween(today, s.exam_date!),
+    }))
+    .filter((item) => item.daysLeft >= 0)
+    .sort((a, b) => {
+      if (a.daysLeft !== b.daysLeft) return a.daysLeft - b.daysLeft;
+      return a.subject.sort_order - b.subject.sort_order;
+    });
+
+  if (upcoming.length === 0) {
+    return null;
+  }
+
+  const nextExam = upcoming[0];
+  const restExams = upcoming.slice(1);
+  const displayedRest = showAll ? restExams : restExams.slice(0, 2);
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <section className="rounded-2xl border border-slate-800 bg-[#0c1222] p-5 shadow-lg">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-bold text-slate-900">
-          📅 Exam Countdown
-        </h2>
-        <span className="text-xs font-medium text-slate-500">
-          Steady progress
+        <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-sky-400">
+          Exam Countdown
         </span>
+        {restExams.length > 2 && (
+          <button
+            type="button"
+            onClick={() => setShowAll((prev) => !prev)}
+            className="text-xs font-semibold text-sky-400 hover:text-sky-300"
+          >
+            {showAll ? 'Show less' : `All ${upcoming.length} exams`}
+          </button>
+        )}
       </div>
 
-      {sortedSubjects.length === 0 ? (
-        <p className="mt-2 text-sm text-slate-500">No exam dates listed yet.</p>
-      ) : (
-        <ul className="mt-3 space-y-2">
-          {sortedSubjects.map((subject) => {
-            const diff = subject.exam_date
-              ? daysBetween(today, subject.exam_date)
-              : null;
-            const isNext = subject.id === nextUpcomingId;
-            const isDone = diff !== null && diff < 0;
+      {/* Hero Next Exam */}
+      <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-gradient-to-r from-blue-950/60 to-[#080d1a] p-4 shadow-[0_0_20px_rgba(2,132,199,0.12)]">
+        <div className="min-w-0">
+          <div className="truncate text-base font-extrabold text-slate-50">
+            {nextExam.subject.name}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+            <span>{formatShortDate(nextExam.subject.exam_date!)}</span>
+            {nextExam.subject.exam_time && (
+              <span>· {nextExam.subject.exam_time}</span>
+            )}
+            {nextExam.subject.duration_minutes && (
+              <span>· {formatDuration(nextExam.subject.duration_minutes)}</span>
+            )}
+          </div>
+        </div>
 
-            let badgeLabel = 'Date TBD';
-            if (diff !== null) {
-              if (diff < 0) {
-                badgeLabel = 'Done';
-              } else if (diff === 0) {
-                badgeLabel = 'Today';
-              } else if (diff === 1) {
-                badgeLabel = '1 day to go';
-              } else {
-                badgeLabel = `${diff} days to go`;
-              }
-            }
+        <div className="shrink-0 text-right">
+          <div className="text-3xl font-black leading-none text-sky-400 drop-shadow-[0_0_10px_rgba(56,189,248,0.45)]">
+            {nextExam.daysLeft}
+          </div>
+          <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+            {nextExam.daysLeft === 1 ? 'Day' : 'Days'}
+          </div>
+        </div>
+      </div>
 
-            const timeLabel = formatExamTime(subject.exam_time);
-            const durationLabel = subject.duration_minutes
-              ? `${subject.duration_minutes} min`
-              : null;
-
-            return (
-              <li
-                key={subject.id}
-                className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${
-                  isNext
-                    ? 'border-indigo-300 bg-indigo-50/80'
-                    : isDone
-                    ? 'border-slate-100 bg-slate-50/70 opacity-75'
-                    : 'border-slate-100 bg-slate-50'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`text-sm font-semibold ${
-                        isNext ? 'text-indigo-950' : 'text-slate-900'
-                      }`}
-                    >
-                      {subject.name}
-                    </span>
-                    {subject.paper && (
-                      <span className="text-xs text-slate-500">
-                        ({subject.paper})
-                      </span>
-                    )}
-                    {isNext && (
-                      <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                        Next up
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-0.5 text-xs text-slate-500">
-                    {subject.exam_date
-                      ? `${formatShortDate(subject.exam_date)} · ${timeLabel}`
-                      : timeLabel}
-                    {durationLabel ? ` · ${durationLabel}` : ''}
-                  </div>
-                </div>
-
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    isDone
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : diff === 0
-                      ? 'bg-amber-100 text-amber-900'
-                      : isNext
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-white text-slate-700 border border-slate-200'
-                  }`}
-                >
-                  {badgeLabel}
-                </span>
-              </li>
-            );
-          })}
+      {/* Upcoming queue */}
+      {displayedRest.length > 0 && (
+        <ul className="mt-3 divide-y divide-slate-800/80">
+          {displayedRest.map(({ subject, daysLeft }) => (
+            <li
+              key={subject.id}
+              className="flex items-center justify-between gap-2 py-2.5 text-xs first:pt-1 last:pb-0"
+            >
+              <span className="truncate font-semibold text-slate-200">
+                {subject.name}
+              </span>
+              <span className="shrink-0 font-bold text-sky-400">
+                {daysLeft === 0
+                  ? 'Today'
+                  : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}`}
+              </span>
+            </li>
+          ))}
         </ul>
       )}
     </section>

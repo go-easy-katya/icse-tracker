@@ -67,7 +67,7 @@ export default async function RewardsPage() {
   const notifications = (notifRes.data ?? []) as NotificationItem[];
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-[#060913]">
       <TopBar profile={profile} initialNotifications={notifications} />
       <RewardsList
         role={profile.role}

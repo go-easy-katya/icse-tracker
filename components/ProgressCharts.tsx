@@ -20,225 +20,199 @@ import type {
   Chapter,
   ChapterProgress,
   ConfidenceCheckin,
-  DuoTimelineRow,
-  ProctorTimelineRow,
-  StudentTimelineRow,
+  StudentLog,
   Subject,
 } from '@/types/database';
 
-interface ProgressChartsProps {
-  today: string;
-  studentTimeline: StudentTimelineRow[];
-  proctorTimeline: ProctorTimelineRow[];
-  duoTimeline: DuoTimelineRow[];
-  subjects: Subject[];
-  chapters: Chapter[];
-  chapterProgress: ChapterProgress[];
-  checkins: ConfidenceCheckin[];
+interface StreakDayPoint {
+  date: string;
+  student_streak: number;
+  duo_streak: number;
+  status: 'studied' | 'frozen' | 'pending' | 'broken' | 'none';
 }
 
-type RangeOption = '7d' | '30d' | 'all';
-
-interface StreakChartPoint {
-  t_day: string;
-  label: string;
-  student_streak: number;
-  student_status: string;
-  duo_streak: number | null;
-  duo_status: string | null;
+interface ProgressChartsProps {
+  today: string;
+  subjects: Subject[];
+  logs90d?: StudentLog[];
+  studentLogs?: StudentLog[];
+  logs?: StudentLog[];
+  chapters?: Chapter[];
+  chapterProgress?: ChapterProgress[];
+  checkins?: ConfidenceCheckin[];
+  streakHistory?: StreakDayPoint[];
 }
 
 export default function ProgressCharts({
   today,
-  studentTimeline,
-  proctorTimeline,
-  duoTimeline,
-  subjects,
-  chapters,
-  chapterProgress,
-  checkins,
+  subjects = [],
+  logs90d,
+  studentLogs,
+  logs,
+  chapters = [],
+  chapterProgress = [],
+  checkins = [],
+  streakHistory = [],
 }: ProgressChartsProps) {
-  const [range, setRange] = useState<RangeOption>('30d');
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('avg');
+  const safeLogs = logs90d ?? studentLogs ?? logs ?? [];
 
-  // Compute start date cutoff from DB `today`
-  const startCutoff =
-    range === '7d'
-      ? subtractDays(today, 6)
-      : range === '30d'
-      ? subtractDays(today, 29)
-      : null;
-
-  const filteredStudent = startCutoff
-    ? studentTimeline.filter((row) => row.t_day >= startCutoff)
-    : studentTimeline;
-
-  const filteredDuo = startCutoff
-    ? duoTimeline.filter((row) => row.t_day >= startCutoff)
-    : duoTimeline;
-
-  const filteredCheckins = startCutoff
-    ? checkins.filter((row) => row.week_start >= startCutoff)
-    : checkins;
-
-  const hasAnyLoggedActivity =
-    filteredStudent.some((r) => r.t_minutes > 0 || r.t_subjects > 0) ||
-    proctorTimeline.some((r) => r.t_minutes > 0);
-
-  // Format timeline data for charts (a) and (b)
-  const dailyData = filteredStudent.map((row) => ({
-    ...row,
-    label: formatShortDate(row.t_day),
-  }));
-
-  // Merge student_timeline and duo_timeline by t_day for chart (c)
-  const duoByDay = new Map<string, DuoTimelineRow>(
-    filteredDuo.map((d) => [d.t_day, d] as const)
+  const [rangeDays, setRangeDays] = useState<7 | 30 | 90>(30);
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
+    subjects[0]?.id ?? ''
   );
-  const streakData: StreakChartPoint[] = filteredStudent.map((sRow) => {
-    const dRow = duoByDay.get(sRow.t_day);
+
+  // Build continuous date array for the selected window ending at DB `today`
+  const dateWindow: string[] = [];
+  for (let i = rangeDays - 1; i >= 0; i--) {
+    dateWindow.push(subtractDays(today, i));
+  }
+
+  // Group student logs by date
+  const logsByDate = safeLogs.reduce<Record<string, StudentLog[]>>(
+    (acc, log) => {
+      if (!acc[log.log_date]) acc[log.log_date] = [];
+      acc[log.log_date].push(log);
+      return acc;
+    },
+    {}
+  );
+
+  // 1. Minutes per day & 2. Subjects per day
+  const dailyStudyData = dateWindow.map((dateStr) => {
+    const dayLogs = logsByDate[dateStr] ?? [];
+    const minutes = dayLogs.reduce((sum, l) => sum + l.minutes, 0);
+    const uniqueSubjects = new Set(dayLogs.map((l) => l.subject_id)).size;
     return {
-      t_day: sRow.t_day,
-      label: formatShortDate(sRow.t_day),
-      student_streak: sRow.t_streak,
-      student_status: sRow.t_status,
-      duo_streak: dRow ? dRow.t_streak : null,
-      duo_status: dRow ? dRow.t_status : null,
+      date: dateStr,
+      label: formatShortDate(dateStr),
+      minutes,
+      subjects: uniqueSubjects,
     };
   });
 
-  // Build weekly confidence series for chart (d)
-  const weekStarts = Array.from(
-    new Set(filteredCheckins.map((c) => c.week_start))
-  ).sort((a, b) => a.localeCompare(b));
+  // 3. Streak history filtered to rangeDays
+  const cutoffDate = subtractDays(today, rangeDays - 1);
+  const streakData = streakHistory
+    .filter((pt) => pt.date >= cutoffDate && pt.date <= today)
+    .map((pt) => ({
+      ...pt,
+      label: formatShortDate(pt.date),
+    }));
 
-  const confidenceData = weekStarts.map((weekStart) => {
-    const rowsInWeek = filteredCheckins.filter(
-      (c) => c.week_start === weekStart
-    );
-    let ratingValue: number | null = null;
-
-    if (selectedSubjectId === 'avg') {
-      if (rowsInWeek.length > 0) {
-        const sum = rowsInWeek.reduce((acc, r) => acc + r.rating, 0);
-        ratingValue = Number((sum / rowsInWeek.length).toFixed(2));
-      }
-    } else {
-      const match = rowsInWeek.find((r) => r.subject_id === selectedSubjectId);
-      ratingValue = match ? match.rating : null;
-    }
-
-    return {
-      week_start: weekStart,
-      label: formatShortDate(weekStart),
-      rating: ratingValue,
-    };
-  });
-
-  // Coverage per subject for chart (e)
+  // 4. Syllabus coverage per subject (horizontal bars)
   const coveredSet = new Set(chapterProgress.map((p) => p.chapter_id));
-  const coverageRows = subjects.map((subject) => {
-    const subjChapters = chapters.filter((c) => c.subject_id === subject.id);
+  const coverageData = subjects.map((subj) => {
+    const subjChapters = chapters.filter((c) => c.subject_id === subj.id);
     const total = subjChapters.length;
     const covered = subjChapters.filter((c) => coveredSet.has(c.id)).length;
-    const pct = total > 0 ? Math.round((covered / total) * 100) : null;
+    const pct = total > 0 ? Math.round((covered / total) * 100) : 0;
     return {
-      subject,
-      total,
+      id: subj.id,
+      name: subj.name,
       covered,
+      total,
       pct,
     };
   });
 
-  // Custom dot renderer for student streak line to highlight frozen/pending/broken days
-  function renderStudentStreakDot(props: {
+  // 5. Weekly confidence trend for selected subject
+  const confidenceData = checkins
+    .filter((c) => c.subject_id === selectedSubjectId)
+    .sort((a, b) => a.week_start.localeCompare(b.week_start))
+    .map((c) => ({
+      week: formatShortDate(c.week_start),
+      rating: c.rating,
+    }));
+
+  const hasAnyLogs = safeLogs.length > 0;
+
+  // Custom dot renderer for Streak History
+  function renderStreakDot(props: {
     cx?: number;
     cy?: number;
-    payload?: StreakChartPoint;
+    payload?: StreakDayPoint;
   }) {
     const { cx, cy, payload } = props;
     if (cx === undefined || cy === undefined || !payload) return null;
 
-    if (payload.student_status === 'frozen') {
+    if (payload.status === 'frozen') {
       return (
         <circle
-          key={`dot-${payload.t_day}`}
+          key={payload.date}
           cx={cx}
           cy={cy}
-          r={5}
+          r={4.5}
           fill={chartColors.frozenDotFill}
           stroke={chartColors.frozenDotStroke}
-          strokeWidth={2}
+          strokeWidth={1.5}
         />
       );
     }
-
-    if (payload.student_status === 'pending') {
+    if (payload.status === 'pending') {
       return (
         <circle
-          key={`dot-${payload.t_day}`}
+          key={payload.date}
           cx={cx}
           cy={cy}
-          r={5}
+          r={4.5}
           fill={chartColors.pendingDotFill}
           stroke={chartColors.pendingDotStroke}
-          strokeWidth={2}
+          strokeWidth={1.5}
         />
       );
     }
-
-    if (payload.student_status === 'broken') {
+    if (payload.status === 'broken') {
       return (
         <circle
-          key={`dot-${payload.t_day}`}
+          key={payload.date}
           cx={cx}
           cy={cy}
           r={4.5}
           fill={chartColors.brokenDotFill}
           stroke={chartColors.brokenDotStroke}
-          strokeWidth={2}
+          strokeWidth={1.5}
         />
       );
     }
-
-    return (
-      <circle
-        key={`dot-${payload.t_day}`}
-        cx={cx}
-        cy={cy}
-        r={2.5}
-        fill={chartColors.studentStreakLine}
-      />
-    );
+    return null;
   }
 
   return (
-    <div className="space-y-4">
-      {/* Range Switcher */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-sm font-bold text-slate-900">📊 Progress</span>
-          <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1">
-            {(
-              [
-                { id: '7d', label: '7 days' },
-                { id: '30d', label: '30 days' },
-                { id: 'all', label: 'All' },
-              ] as const
-            ).map((opt) => {
-              const active = range === opt.id;
+    <div className="mx-auto max-w-lg space-y-4 px-4 py-5 pb-12">
+      {/* Header + 7d / 30d / 90d Toggle */}
+      <section className="rounded-2xl border border-sky-500/35 bg-gradient-to-b from-blue-950/40 to-[#0c1222] p-5 shadow-lg">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-sky-400">
+              Cursed Energy Analytics
+            </div>
+            <h1 className="mt-0.5 text-lg font-black text-white">
+              📊 Study Progress
+            </h1>
+            <p className="text-xs text-slate-400">
+              Visual breakdown of study rhythm & syllabus mastery
+            </p>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Date range"
+            className="inline-flex rounded-xl border border-slate-800 bg-[#080d1a] p-1"
+          >
+            {([7, 30, 90] as const).map((days) => {
+              const active = rangeDays === days;
               return (
                 <button
-                  key={opt.id}
+                  key={days}
                   type="button"
-                  onClick={() => setRange(opt.id)}
-                  className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition ${
+                  onClick={() => setRangeDays(days)}
+                  className={`h-9 rounded-lg px-3 text-xs font-extrabold transition ${
                     active
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-gradient-to-r from-blue-600 to-sky-500 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.4)]'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  {opt.label}
+                  {days}d
                 </button>
               );
             })}
@@ -246,21 +220,24 @@ export default function ProgressCharts({
         </div>
       </section>
 
-      {/* (a) Minutes studied per day */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-base font-bold text-slate-900">
-          Minutes studied per day
+      {/* 1. Minutes Studied per Day */}
+      <section className="rounded-2xl border border-slate-800 bg-[#0c1222] p-5 shadow-lg">
+        <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-sky-400">
+          Minutes Studied per Day
         </h2>
+        <p className="mt-0.5 text-xs text-slate-400">
+          Last {rangeDays} days · zero-minute days included
+        </p>
 
-        {dailyData.length === 0 || !hasAnyLoggedActivity ? (
-          <p className="mt-3 text-sm text-slate-500">
-            Nothing logged yet. Your first day will appear here.
+        {!hasAnyLogs ? (
+          <p className="py-10 text-center text-sm text-slate-400">
+            No study sessions logged yet.
           </p>
         ) : (
-          <div className="mt-3 h-52 w-full">
+          <div className="mt-4 h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
-                data={dailyData}
+                data={dailyStudyData}
                 margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
               >
                 <CartesianGrid
@@ -270,13 +247,13 @@ export default function ProgressCharts({
                 />
                 <XAxis
                   dataKey="label"
-                  tick={{ fontSize: 11, fill: chartColors.axisText }}
+                  tick={{ fill: chartColors.axisText, fontSize: 11 }}
                   tickLine={false}
                   axisLine={{ stroke: chartColors.gridLine }}
-                  minTickGap={16}
+                  minTickGap={18}
                 />
                 <YAxis
-                  tick={{ fontSize: 11, fill: chartColors.axisText }}
+                  tick={{ fill: chartColors.axisText, fontSize: 11 }}
                   tickLine={false}
                   axisLine={false}
                 />
@@ -284,14 +261,14 @@ export default function ProgressCharts({
                   contentStyle={{
                     backgroundColor: chartColors.tooltipBg,
                     borderColor: chartColors.tooltipBorder,
-                    borderRadius: '0.75rem',
-                    fontSize: '12px',
+                    borderRadius: 12,
                     color: chartColors.tooltipText,
+                    fontSize: 12,
                   }}
+                  formatter={(value) => [`${value} min`, 'Studied']}
                 />
                 <Bar
-                  dataKey="t_minutes"
-                  name="Minutes"
+                  dataKey="minutes"
                   fill={chartColors.minutesBar}
                   radius={[4, 4, 0, 0]}
                 />
@@ -301,257 +278,24 @@ export default function ProgressCharts({
         )}
       </section>
 
-      {/* (b) Subjects per day */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-base font-bold text-slate-900">Subjects per day</h2>
-
-        {dailyData.length === 0 || !hasAnyLoggedActivity ? (
-          <p className="mt-3 text-sm text-slate-500">
-            Nothing logged yet. Your first day will appear here.
-          </p>
-        ) : (
-          <>
-            <div className="mt-3 h-52 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={dailyData}
-                  margin={{ top: 8, right: 8, left: -24, bottom: 0 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    stroke={chartColors.gridLine}
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fontSize: 11, fill: chartColors.axisText }}
-                    tickLine={false}
-                    axisLine={{ stroke: chartColors.gridLine }}
-                    minTickGap={16}
-                  />
-                  <YAxis
-                    allowDecimals={false}
-                    domain={[0, (max: number) => Math.max(4, max)]}
-                    tick={{ fontSize: 11, fill: chartColors.axisText }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: chartColors.tooltipBg,
-                      borderColor: chartColors.tooltipBorder,
-                      borderRadius: '0.75rem',
-                      fontSize: '12px',
-                      color: chartColors.tooltipText,
-                    }}
-                  />
-                  <ReferenceLine
-                    y={2}
-                    stroke={chartColors.streakRefLine}
-                    strokeDasharray="4 4"
-                  />
-                  <ReferenceLine
-                    y={3}
-                    stroke={chartColors.treatRefLine}
-                    strokeDasharray="4 4"
-                  />
-                  <Bar
-                    dataKey="t_subjects"
-                    name="Subjects"
-                    fill={chartColors.subjectsBar}
-                    radius={[4, 4, 0, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-500">
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className="inline-block h-2 w-2 rounded-full"
-                  style={{ backgroundColor: chartColors.streakRefLine }}
-                />
-                2 subjects = streak day
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className="inline-block h-2 w-2 rounded-full"
-                  style={{ backgroundColor: chartColors.treatRefLine }}
-                />
-                3 subjects = treat unlocked
-              </span>
-            </div>
-          </>
-        )}
-      </section>
-
-      {/* (c) Streak history */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-base font-bold text-slate-900">Streak history</h2>
-
-        {streakData.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">
-            Nothing logged yet. Your first day will appear here.
-          </p>
-        ) : (
-          <>
-            <div className="mt-3 h-56 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={streakData}
-                  margin={{ top: 8, right: 8, left: -24, bottom: 0 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    stroke={chartColors.gridLine}
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fontSize: 11, fill: chartColors.axisText }}
-                    tickLine={false}
-                    axisLine={{ stroke: chartColors.gridLine }}
-                    minTickGap={16}
-                  />
-                  <YAxis
-                    allowDecimals={false}
-                    tick={{ fontSize: 11, fill: chartColors.axisText }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: chartColors.tooltipBg,
-                      borderColor: chartColors.tooltipBorder,
-                      borderRadius: '0.75rem',
-                      fontSize: '12px',
-                      color: chartColors.tooltipText,
-                    }}
-                    formatter={(value, name, item) => {
-                      if (name === 'Student streak') {
-                        const status = (item?.payload as StreakChartPoint)
-                          ?.student_status;
-                        return [
-                          `${value}d${status ? ` (${status})` : ''}`,
-                          name,
-                        ];
-                      }
-                      if (name === 'Duo streak') {
-                        const status = (item?.payload as StreakChartPoint)
-                          ?.duo_status;
-                        return [
-                          `${value}d${status ? ` (${status})` : ''}`,
-                          name,
-                        ];
-                      }
-                      return [String(value), String(name)];
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Line
-                    type="monotone"
-                    dataKey="student_streak"
-                    name="Student streak"
-                    stroke={chartColors.studentStreakLine}
-                    strokeWidth={2.5}
-                    dot={renderStudentStreakDot}
-                    activeDot={{ r: 5 }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="duo_streak"
-                    name="Duo streak"
-                    stroke={chartColors.duoStreakLine}
-                    strokeWidth={2}
-                    strokeDasharray="5 3"
-                    dot={{ r: 2, fill: chartColors.duoStreakLine }}
-                    connectNulls
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-500">
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-full border"
-                  style={{
-                    backgroundColor: chartColors.frozenDotFill,
-                    borderColor: chartColors.frozenDotStroke,
-                  }}
-                />
-                Frozen day
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-full border"
-                  style={{
-                    backgroundColor: chartColors.pendingDotFill,
-                    borderColor: chartColors.pendingDotStroke,
-                  }}
-                />
-                Pending (at risk)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-full border"
-                  style={{
-                    backgroundColor: chartColors.brokenDotFill,
-                    borderColor: chartColors.brokenDotStroke,
-                  }}
-                />
-                Reset
-              </span>
-            </div>
-          </>
-        )}
-      </section>
-
-      {/* (d) Confidence over time */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-base font-bold text-slate-900">
-          Confidence over time
+      {/* 2. Subjects per Day */}
+      <section className="rounded-2xl border border-slate-800 bg-[#0c1222] p-5 shadow-lg">
+        <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-sky-400">
+          Subjects Studied per Day
         </h2>
+        <p className="mt-0.5 text-xs text-slate-400">
+          3 subjects = streak secured · 4 subjects = Black Flash treat
+        </p>
 
-        {/* Tappable subject filter chips */}
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSelectedSubjectId('avg')}
-            className={`min-h-[36px] rounded-xl border px-3 py-1 text-xs font-semibold transition ${
-              selectedSubjectId === 'avg'
-                ? 'border-indigo-600 bg-indigo-600 text-white'
-                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            All (Average)
-          </button>
-          {subjects.map((subject) => {
-            const active = selectedSubjectId === subject.id;
-            return (
-              <button
-                key={subject.id}
-                type="button"
-                onClick={() => setSelectedSubjectId(subject.id)}
-                className={`min-h-[36px] rounded-xl border px-3 py-1 text-xs font-semibold transition ${
-                  active
-                    ? 'border-indigo-600 bg-indigo-600 text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {subject.name}
-              </button>
-            );
-          })}
-        </div>
-
-        {confidenceData.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">
-            Nothing logged yet. Your first weekly check-in will appear here.
+        {!hasAnyLogs ? (
+          <p className="py-10 text-center text-sm text-slate-400">
+            No study sessions logged yet.
           </p>
         ) : (
-          <div className="mt-3 h-52 w-full">
+          <div className="mt-4 h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart
-                data={confidenceData}
+              <BarChart
+                data={dailyStudyData}
                 margin={{ top: 8, right: 8, left: -24, bottom: 0 }}
               >
                 <CartesianGrid
@@ -561,15 +305,15 @@ export default function ProgressCharts({
                 />
                 <XAxis
                   dataKey="label"
-                  tick={{ fontSize: 11, fill: chartColors.axisText }}
+                  tick={{ fill: chartColors.axisText, fontSize: 11 }}
                   tickLine={false}
                   axisLine={{ stroke: chartColors.gridLine }}
-                  minTickGap={16}
+                  minTickGap={18}
                 />
                 <YAxis
-                  domain={[1, 5]}
-                  ticks={[1, 2, 3, 4, 5]}
-                  tick={{ fontSize: 11, fill: chartColors.axisText }}
+                  allowDecimals={false}
+                  domain={[0, 5]}
+                  tick={{ fill: chartColors.axisText, fontSize: 11 }}
                   tickLine={false}
                   axisLine={false}
                 />
@@ -577,23 +321,123 @@ export default function ProgressCharts({
                   contentStyle={{
                     backgroundColor: chartColors.tooltipBg,
                     borderColor: chartColors.tooltipBorder,
-                    borderRadius: '0.75rem',
-                    fontSize: '12px',
+                    borderRadius: 12,
                     color: chartColors.tooltipText,
+                    fontSize: 12,
                   }}
+                  formatter={(value) => [`${value} subjects`, 'Count']}
+                />
+                <ReferenceLine
+                  y={3}
+                  stroke={chartColors.streakRefLine}
+                  strokeDasharray="4 4"
+                />
+                <ReferenceLine
+                  y={4}
+                  stroke={chartColors.treatRefLine}
+                  strokeDasharray="4 4"
+                />
+                <Bar
+                  dataKey="subjects"
+                  fill={chartColors.subjectsBar}
+                  radius={[4, 4, 0, 0]}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      {/* 3. Streak History (Student & Binding Vow Duo) */}
+      <section className="rounded-2xl border border-slate-800 bg-[#0c1222] p-5 shadow-lg">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-purple-400">
+              Streak & Binding Vow History
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Student streak & duo streak progression
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 text-[11px] font-semibold text-slate-300">
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: chartColors.frozenDotFill }}
+              />
+              Frozen
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: chartColors.pendingDotFill }}
+              />
+              Curtain
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: chartColors.brokenDotFill }}
+              />
+              Reset
+            </span>
+          </div>
+        </div>
+
+        {streakData.length === 0 ? (
+          <p className="py-10 text-center text-sm text-slate-400">
+            Streak history will appear as days are logged.
+          </p>
+        ) : (
+          <div className="mt-4 h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={streakData}
+                margin={{ top: 8, right: 8, left: -20, bottom: 0 }}
+              >
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke={chartColors.gridLine}
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: chartColors.axisText, fontSize: 11 }}
+                  tickLine={false}
+                  axisLine={{ stroke: chartColors.gridLine }}
+                  minTickGap={18}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  tick={{ fill: chartColors.axisText, fontSize: 11 }}
+                  tickLine={false}
+                  axisLine={false}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: chartColors.tooltipBg,
+                    borderColor: chartColors.tooltipBorder,
+                    borderRadius: 12,
+                    color: chartColors.tooltipText,
+                    fontSize: 12,
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Line
+                  type="monotone"
+                  dataKey="student_streak"
+                  name="Student streak"
+                  stroke={chartColors.studentStreakLine}
+                  strokeWidth={2.5}
+                  dot={renderStreakDot}
                 />
                 <Line
                   type="monotone"
-                  dataKey="rating"
-                  name={
-                    selectedSubjectId === 'avg'
-                      ? 'Average confidence'
-                      : 'Confidence'
-                  }
-                  stroke={chartColors.confidenceLine}
+                  dataKey="duo_streak"
+                  name="Binding Vow"
+                  stroke={chartColors.duoStreakLine}
                   strokeWidth={2.5}
-                  dot={{ r: 4, fill: chartColors.confidenceLine }}
-                  connectNulls
+                  dot={false}
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -601,50 +445,129 @@ export default function ProgressCharts({
         )}
       </section>
 
-      {/* (e) Coverage per subject */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-base font-bold text-slate-900">
-          Coverage per subject
+      {/* 4. Syllabus Coverage by Subject */}
+      <section className="rounded-2xl border border-slate-800 bg-[#0c1222] p-5 shadow-lg">
+        <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-sky-400">
+          Syllabus Coverage by Subject
         </h2>
+        <p className="mt-0.5 text-xs text-slate-400">
+          Percentage of chapters covered per subject
+        </p>
 
-        {coverageRows.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">
-            Nothing logged yet. Your subjects will appear here.
+        {chapters.length === 0 ? (
+          <p className="py-8 text-center text-sm text-slate-400">
+            No syllabus chapters added yet.
           </p>
         ) : (
-          <ul className="mt-3 space-y-3">
-            {coverageRows.map(({ subject, total, covered, pct }) => (
-              <li key={subject.id} className="space-y-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-slate-800">
-                    {subject.name}
+          <div className="mt-4 space-y-3">
+            {coverageData.map((item) => (
+              <div key={item.id}>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-200">{item.name}</span>
+                  <span className="font-bold text-sky-400">
+                    {item.total > 0
+                      ? `${item.covered}/${item.total} (${item.pct}%)`
+                      : 'No chapters'}
                   </span>
-                  {pct === null ? (
-                    <span className="text-slate-400">no chapters yet</span>
-                  ) : (
-                    <span className="font-semibold text-slate-700">
-                      {covered}/{total} ({pct}%)
-                    </span>
-                  )}
                 </div>
-
-                {pct !== null && (
+                <div
+                  className="h-2.5 w-full overflow-hidden rounded-full"
+                  style={{ backgroundColor: chartColors.coverageTrack }}
+                >
                   <div
-                    className="h-2.5 w-full overflow-hidden rounded-full"
-                    style={{ backgroundColor: chartColors.coverageTrack }}
-                  >
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{
-                        width: `${pct}%`,
-                        backgroundColor: chartColors.coverageBar,
-                      }}
-                    />
-                  </div>
-                )}
-              </li>
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${item.pct}%`,
+                      backgroundColor: chartColors.coverageBar,
+                    }}
+                  />
+                </div>
+              </div>
             ))}
-          </ul>
+          </div>
+        )}
+      </section>
+
+      {/* 5. Weekly Confidence Trend */}
+      <section className="rounded-2xl border border-slate-800 bg-[#0c1222] p-5 shadow-lg">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-purple-400">
+              Weekly Confidence Trend
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Self-rated confidence (1–5) over time
+            </p>
+          </div>
+
+          <select
+            aria-label="Select subject for confidence trend"
+            value={selectedSubjectId}
+            onChange={(e) => setSelectedSubjectId(e.target.value)}
+            className="h-10 rounded-xl border border-slate-700 bg-[#080d1a] px-3 text-xs font-bold text-slate-200 focus:border-purple-400 focus:outline-none"
+          >
+            {subjects.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {confidenceData.length === 0 ? (
+          <p className="py-10 text-center text-sm text-slate-400">
+            No weekly check-ins recorded for this subject yet.
+          </p>
+        ) : (
+          <div className="mt-4 h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={confidenceData}
+                margin={{ top: 8, right: 12, left: -24, bottom: 0 }}
+              >
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke={chartColors.gridLine}
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="week"
+                  tick={{ fill: chartColors.axisText, fontSize: 11 }}
+                  tickLine={false}
+                  axisLine={{ stroke: chartColors.gridLine }}
+                />
+                <YAxis
+                  domain={[1, 5]}
+                  ticks={[1, 2, 3, 4, 5]}
+                  tick={{ fill: chartColors.axisText, fontSize: 11 }}
+                  tickLine={false}
+                  axisLine={false}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: chartColors.tooltipBg,
+                    borderColor: chartColors.tooltipBorder,
+                    borderRadius: 12,
+                    color: chartColors.tooltipText,
+                    fontSize: 12,
+                  }}
+                  formatter={(value) => [`${value} / 5`, 'Confidence']}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="rating"
+                  stroke={chartColors.confidenceLine}
+                  strokeWidth={2.5}
+                  dot={{
+                    r: 4,
+                    fill: chartColors.confidenceLine,
+                    stroke: '#0c1222',
+                    strokeWidth: 1.5,
+                  }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
         )}
       </section>
     </div>
