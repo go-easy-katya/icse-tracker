@@ -1,36 +1,68 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+#  ICSE 2027 ·  Study Tracker
 
-## Getting Started
+A Jujutsu Kaisen–inspired accountability, daily study streak, and syllabus mastery web application built for **ICSE Class X 2027** board exam preparation. Designed around a **Student–Proctor Binding Vow** model, the app pairs daily habit tracking with streak freezes, milestone rewards, confidence check-ins, and visual analytics.
 
-First, run the development server:
+---
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+## ✨ Key Features
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 1. Dual-Role System (Student & Proctor)
+* **Student View:**
+  * **Hero Streak & Sorcerer Grade Progression:** Automatically ranks up from **Grade 4** to **Special Grade (Hollow Purple Domain Expansion)** as consecutive study days build.
+  * **Cursed Energy Daily Gauge:** Visual 3-segment daily progress bar tracking distinct subjects studied (`3 subjects/day` secures the streak; `4 subjects/day` triggers **Black Flash** and unlocks a treat).
+  * **Quick Session Logging:** Multi-subject selector with per-subject minute tracking, optional notes, and 1-day backdating (`Kolkata` timezone).
+  * **Curtain Active Banner:** Alerts the student when a missed day is awaiting a proctor freeze decision.
+* **Proctor View (`Chopper`):**
+  * **Curtain · Freeze Decisions:** Approve or decline student streak freezes within a 48-hour decision window.
+  * **15-Second Quick Study Log:** Personal study logging (`30 min/day` minimum) to maintain the shared **Binding Vow Duo Streak**.
+  * **Proctor Controls:** Manage monthly self-freezes, schedule up to 10 total pause days, and mark unlocked **Black Flash Treats** or **Milestone Rewards** as delivered.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 2. Syllabus, Confidence & Analytics
+* **Syllabus Coverage (`/subjects`):** Subject-by-subject chapter tracker with exam countdown badges. Students toggle chapter completion; proctors can add, rename, reorder, and delete chapters.
+* **Weekly Confidence Check-in (`/checkin`):** 1–5 confidence ratings across every subject with weekly reflection notes and historical logs.
+* **Cursed Energy Analytics (`/progress`):** Interactive `7d / 30d / 90d` Recharts visualizations for daily study minutes, subjects per day, student & duo streak history, syllabus coverage, and confidence trends, plus automated **Focus Areas** flags for upcoming exams with low coverage or confidence.
+* **Rewards & The Final Prize (`/rewards`):** Tracks recurring streak milestone rewards (every 10 streak days) alongside the long-term **Final Prize** (`PS5`) and its exact ICSE 2027 board exam conditions.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+---
 
-## Learn More
+## 🎨 Theme & Aesthetics ("Midnight Curse")
+* **Palette:** Deep obsidian slate (`#060913` / `#0c1222`) accented with **Cursed Cyan (`#38bdf8`)**, **Hollow Purple (`#a855f7`)**, **Sukuna Crimson (`#ef4444`)**, and **Curtain Gold (`#fbbf24`)**.
+* **Typography:** `Cinzel` for fantasy display headers and rank badges, paired with `Plus Jakarta Sans` for crisp mobile readability.
+* **Custom SVG Portraits:** Dedicated character badges for Student (**Guts**) and Proctor (**Tony Tony Chopper**).
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 🛠️ Tech Stack
+* **Framework:** Next.js 16 (App Router, Turbopack) + React + TypeScript
+* **Styling:** Tailwind CSS
+* **Backend & Auth:** Supabase (PostgreSQL, Row-Level Security, PL/pgSQL RPCs, Email/Password Auth)
+* **Charts:** Recharts
+* **Deployment:** Vercel
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+---
 
-## Deploy on Vercel
+## ⚙️ Database Rules & Configuration (`public.settings`)
+All core streak and reward mechanics are driven dynamically from the `settings` table in Supabase:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Setting Key | Value | Description |
+| :--- | :--- | :--- |
+| `program_start` | `2026-11-23` | Official start date for streak calculations |
+| `timezone` | `Asia/Kolkata` | Day boundary timezone (`IST`) |
+| `student_min_subjects` | `3` | Distinct subjects required per day for a student streak day |
+| `treat_min_subjects` | `4` | Distinct subjects required in a day to unlock a Black Flash treat |
+| `proctor_min_minutes` | `30` | Daily minutes required from the proctor for the Binding Vow duo streak |
+| `freezes_per_month` | `3` | Student streak freezes available per calendar month |
+| `proctor_freezes_per_month` | `3` | Self-applied proctor freezes per calendar month |
+| `freeze_decision_hours` | `48` | Hours after a missed day for the proctor to approve/decline a freeze |
+| `proctor_pause_limit` | `10` | Total proctor pause days allowed |
+| `backdate_days` | `1` | Maximum days back a log can be added (`1` = yesterday only) |
+| `reward_every_days` | `10` | Streak interval for unlocking milestone rewards |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+---
+
+## 🚀 Local Setup
+
+1. **Clone the repository:**
+   ```bash
+   git clone [https://github.com/go-easy-katya/icse-tracker.git](https://github.com/go-easy-katya/icse-tracker.git)
+   cd icse-tracker
