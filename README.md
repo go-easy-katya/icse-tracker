@@ -3,8 +3,12 @@
 A Jujutsu Kaisen–inspired accountability, daily study streak, and syllabus mastery web application built for **ICSE Class X 2027** board exam preparation. Designed around a **Student–Proctor Binding Vow** model, the app pairs daily habit tracking with streak freezes, milestone rewards, confidence check-ins, and visual analytics.
 
 ---
+## Why it was built
 
-## ✨ Key Features
+I was bored and i needed a way to track my brother's progress. The traditional method of calling your sibling and enquiring about their boards progress is much, much simpler. Of course, i couldn't help myself, i just had to overcomplicate this thing and produce this vibe-coded monstrosity instead of studying for MY finals 
+
+---
+##  Key Features
 
 ### 1. Dual-Role System (Student & Proctor)
 * **Student View:**
@@ -12,7 +16,7 @@ A Jujutsu Kaisen–inspired accountability, daily study streak, and syllabus mas
   * **Cursed Energy Daily Gauge:** Visual 3-segment daily progress bar tracking distinct subjects studied (`3 subjects/day` secures the streak; `4 subjects/day` triggers **Black Flash** and unlocks a treat).
   * **Quick Session Logging:** Multi-subject selector with per-subject minute tracking, optional notes, and 1-day backdating (`Kolkata` timezone).
   * **Curtain Active Banner:** Alerts the student when a missed day is awaiting a proctor freeze decision.
-* **Proctor View (`Chopper`):**
+* **Proctor View:**
   * **Curtain · Freeze Decisions:** Approve or decline student streak freezes within a 48-hour decision window.
   * **15-Second Quick Study Log:** Personal study logging (`30 min/day` minimum) to maintain the shared **Binding Vow Duo Streak**.
   * **Proctor Controls:** Manage monthly self-freezes, schedule up to 10 total pause days, and mark unlocked **Black Flash Treats** or **Milestone Rewards** as delivered.
@@ -25,14 +29,14 @@ A Jujutsu Kaisen–inspired accountability, daily study streak, and syllabus mas
 
 ---
 
-## 🎨 Theme & Aesthetics ("Midnight Curse")
+## Theme & Aesthetics ("Midnight Curse")
 * **Palette:** Deep obsidian slate (`#060913` / `#0c1222`) accented with **Cursed Cyan (`#38bdf8`)**, **Hollow Purple (`#a855f7`)**, **Sukuna Crimson (`#ef4444`)**, and **Curtain Gold (`#fbbf24`)**.
 * **Typography:** `Cinzel` for fantasy display headers and rank badges, paired with `Plus Jakarta Sans` for crisp mobile readability.
 * **Custom SVG Portraits:** Dedicated character badges for Student (**Guts**) and Proctor (**Tony Tony Chopper**).
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 * **Framework:** Next.js 16 (App Router, Turbopack) + React + TypeScript
 * **Styling:** Tailwind CSS
 * **Backend & Auth:** Supabase (PostgreSQL, Row-Level Security, PL/pgSQL RPCs, Email/Password Auth)
@@ -41,13 +45,13 @@ A Jujutsu Kaisen–inspired accountability, daily study streak, and syllabus mas
 
 ---
 
-## ⚙️ Database Rules & Configuration (`public.settings`)
+## Database Rules & Configuration (`public.settings`)
 All core streak and reward mechanics are driven dynamically from the `settings` table in Supabase:
 
 | Setting Key | Value | Description |
 | :--- | :--- | :--- |
 | `program_start` | `2026-11-23` | Official start date for streak calculations |
-| `timezone` | `Asia/Kolkata` | Day boundary timezone (`IST`) |
+| `timezone` | `Kolkata` | Day boundary timezone (`IST`) |
 | `student_min_subjects` | `3` | Distinct subjects required per day for a student streak day |
 | `treat_min_subjects` | `4` | Distinct subjects required in a day to unlock a Black Flash treat |
 | `proctor_min_minutes` | `30` | Daily minutes required from the proctor for the Binding Vow duo streak |
@@ -60,7 +64,7 @@ All core streak and reward mechanics are driven dynamically from the `settings` 
 
 ---
 
-## 🚀 Local Setup
+## Local Setup
 
 1. **Clone the repository:**
    ```bash
